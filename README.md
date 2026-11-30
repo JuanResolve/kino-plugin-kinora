@@ -1,0 +1,45 @@
+# Kinora para Kino
+
+Plugin de [Kino](https://github.com/kinotvapp/kino-light) para [Kinora](https://kinora.com.co/): películas, series, anime y TV en vivo, con subtítulos en línea, descargas y pantalla propia.
+
+**No necesita servidor externo.** Usa la API pública de Kinora y el proxy HLS del propio sitio. La cookie `kinora_media` que entrega `/api/stream` se guarda en el jar de Kino y se envía como cabecera `Cookie` en el master, las variantes y los segmentos.
+
+## Instalación
+
+En Kino (teléfono: ☰ → Plugins → +; TV: Ajustes → Plugins → Agregar), escribe:
+
+```
+JuanDEVYT/kino-plugin-kinora
+```
+
+Requiere Kino 0.9.81 o superior (`apiVersion 19`).
+
+## Qué incluye
+
+- **Catálogo**: `search`, `home` (Destacados + 4 filas), `browse` con paginación, `episodes` por temporada y `resolve`.
+- **Servidores con calidad y doblaje**: el menú *Servidor* muestra `🇲🇽 Latino · 720p`, `🇪🇸 Castellano · 720p`, `🇺🇸 Inglés · 720p`, etc. La calidad se lee del máster HLS; los otros idiomas son copias diferidas (`alternatives` con `label` + `ref`), así que solo se piden cuando se eligen. El doblaje inicial se toma del ajuste *Doblaje preferido*.
+- **TV en vivo**: `liveCategories` y `liveChannels` desde `/api/tv/catalog`; cada canal se reproduce con `/api/tv/play` y su cookie.
+- **Subtítulos en línea**: `subtitles` desde `/api/subs` y `/api/subs/download`, ordenados por el idioma de la persona.
+- **Descargas**: HLS VOD (los canales en vivo nunca se descargan).
+- **Pantalla propia**: barra compacta fusionada con la de Kino, logo de Kinora, `TabBar` con Inicio / Películas / Series / TV / Novedades, búsqueda, tarjetas de Kino (`titleRail`, `titleGrid`, `heroCard`) y menú «más».
+- **Novedades**: aviso `MaterialBanner` al abrir tras una actualización, detalle en `ExpansionTile`, «Entendido» guarda la versión en `kino.storage`, y el menú «más» vuelve a mostrar el changelog cuando se quiere.
+
+## Pruebas
+
+```bash
+node sdk/validate.mjs . --run resolve movie:438631
+node --test test/plugin.test.mjs        # sin red, con test/fixtures.json
+node test/online-check.mjs              # 13 comprobaciones contra la web real
+```
+
+`test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
+
+## Novedades de la 0.1.0
+
+- Primera versión: películas, series, anime y TV en vivo de Kinora, con subtítulos en línea, descargas y pantalla propia.
+- El menú *Servidor* muestra la calidad y cada doblaje con la bandera de su país.
+- Pantalla con barra compacta, logo de Kinora y navegación por Inicio, Películas, Series, TV y Novedades; aviso de changelog que se puede descartar y reabrir desde el menú «más».
+
+## Créditos
+
+Los datos de títulos vienen de TMDB a través de Kinora. Este producto no está avalado ni certificado por TMDB. Creado por JuanDEVYT.

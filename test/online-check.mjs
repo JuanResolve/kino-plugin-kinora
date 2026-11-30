@@ -1,0 +1,145 @@
+// Prueba online contra la API real de Kinora. No se usa en CI (requiere red).
+// Uso: node test/online-check.mjs
+import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+
+const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const run = (args, extra = {}) => {
+  const r = spawnSync(process.execPath, ["sdk/run.mjs", ".", ...args], {
+    cwd: root, encoding: "utf8", maxBuffer: 40 * 1024 * 1024, ...extra
+  });
+  const stderr = r.stderr || "";
+  const dropped = stderr.split("\n").filter((l) => /dropped|advertencia|warning|ignorad/i.test(l));
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch (e) { out = r.stdout.slice(0, 300); }
+  return { status: r.status, out, dropped, stderr };
+};
+
+const checks = [];
+const check = (name, fn) => checks.push([name, fn]);
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+check("search dune", () => {
+  const r = run(["search", "dune"]);
+  ok(r.status === 0 && r.out && r.out.items.length > 0, "search sin resultados");
+  ok(r.out.items[0].tmdb > 0, "sin ids.tmdb");
+  ok(r.dropped.length === 0, "Kino descartó nodos: " + r.dropped.join(" | "));
+  return r.out.items.length + " resultados";
+});
+
+check("home", () => {
+  const r = run(["home"]);
+  ok(Array.isArray(r.out) && r.out.length >= 4, "home sin filas");
+  ok(r.out.every((x) => x.items.length > 0), "fila vacía");
+  ok(r.dropped.length === 0, "descartes: " + r.dropped.join(" | "));
+  return r.out.length + " filas";
+});
+
+check("browse series", () => {
+  const r = run(["browse", "browse|tv|popular"]);
+  ok(r.out.items.length > 0, "browse vacío");
+  ok(r.out.next, "sin cursor de página");
+  return r.out.items.length + " ítems, next=" + r.out.next;
+});
+
+check("episodes", () => {
+  const r = run(["episodes", "tv:90228"]);
+  ok(r.out.episodes.length > 0, "sin episodios");
+  ok(r.out.episodes[0].ref === "tv:90228:1:1", "ref de episodio malo");
+  ok(r.dropped.length === 0, "descartes: " + r.dropped.join(" | "));
+  return r.out.episodes.length + " episodios";
+});
+
+check("resolve movie + calidades/doblajes", () => {
+  const r = run(["resolve", "movie:438631"]);
+  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL de stream inválida");
+  ok(r.out.headers && r.out.headers.Cookie.startsWith("kinora_media="), "sin cookie de media");
+  ok(r.out.label && /p|HD/.test(r.out.label), "sin calidad en label: " + r.out.label);
+  ok(Array.isArray(r.out.alternatives) && r.out.alternatives.length > 0, "sin alternativas de doblaje");
+  ok(r.out.alternatives.every((a) => a.label.codePointAt(0) >= 0x1F1E6 && a.label.codePointAt(0) <= 0x1F1FF), "sin bandera en alternativas");
+  ok(r.out.alternatives.every((a) => a.ref.indexOf("plain") > 0), "alternativas no diferidas");
+  return r.out.label + " | " + r.out.alternatives.map((a) => a.label).join(", ");
+});
+
+check("resolve episodio", () => {
+  const r = run(["resolve", "tv:90228:1:1"]);
+  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL inválida");
+  return r.out.label;
+});
+
+check("resolve alternativa diferida", () => {
+  const first = run(["resolve", "movie:438631"]);
+  const ref = first.out.alternatives[0].ref;
+  const r = run(["resolve", ref]);
+  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "alternativa no reproduce");
+  ok(!r.out.alternatives, "alternativa anidada (debe ser hoja)");
+  return ref + " -> " + r.out.label;
+});
+
+check("resolve canal en vivo", () => {
+  const r = run(["resolve", "live:redbull-tv"]);
+  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "canal sin stream");
+  return r.out.label;
+});
+
+check("live categories + channels", () => {
+  const cats = run(["live", "categories"]);
+  const chans = run(["live", "channels", "deportes"]);
+  ok(cats.out.categories.length > 0 && chans.out.items.length > 0, "sin canales");
+  ok(chans.out.items.every((c) => c.ref.startsWith("live:")), "canal sin ref");
+  return cats.out.categories.length + " categorías, " + chans.out.items.length + " canales";
+});
+
+check("subtitles movie", () => {
+  const r = run(["subtitles", "tt1160419"]);
+  ok(r.out.length > 0, "sin subtítulos");
+  ok(r.out[0].url.startsWith("https://kinora.com.co/api/subs/download?file_id="), "URL de subtítulo inválida");
+  ok(r.out[0].format === "vtt", "formato no vtt");
+  return r.out.length + " pistas, primera " + r.out[0].lang;
+});
+
+check("screen (teléfono)", () => {
+  const r = run(["screen"]);
+  ok(r.out.type === "scaffold" && r.out.appBar.mergeWithKinoBar === true, "barra no compacta");
+  const tabs = JSON.stringify(r.out).match(/"value":"(inicio|peliculas|series|tv|novedades)"/g) || [];
+  ok(tabs.length >= 5, "sin navbar");
+  ok(JSON.stringify(r.out).includes("data:image/png;base64,"), "sin logo");
+  return "barra compacta, navbar y logo";
+});
+
+check("screen (TV)", () => {
+  const r = run(["screen", "--device", "tv"]);
+  ok(r.out.type === "scaffold", "pantalla TV inválida");
+  return "árbol TV válido";
+});
+
+check("screenEvent open / tab / search / novedades", () => {
+  rmSync(new URL("../.kino-storage.json", import.meta.url), { force: true });
+  const open = run(["screenEvent", "open"]);
+  ok(open.out.state.rows.length > 0, "open no cargó filas");
+  ok(open.out.state.whatsNew === true, "changelog no aparece en la primera apertura");
+  const tab = run(["screenEvent", "tab", "peliculas"]);
+  ok(tab.out.state.tab === "peliculas" && tab.out.state.rows.length > 0, "cambio de tab falló");
+  const search = run(["screenEvent", "search", "", "\"dune\"", "--trigger", "submit"]);
+  ok(search.out.state.searchItems.length > 0, "búsqueda en pantalla sin resultados");
+  const dismiss = run(["screenEvent", "whats_new_dismiss"]);
+  ok(dismiss.out.state.whatsNew === false, "no se guardó el changelog visto");
+  const again = run(["screenEvent", "open"]);
+  ok(again.out.state.whatsNew === false, "el aviso de novedades vuelve a salir");
+  const show = run(["screenEvent", "show_whats_new"]);
+  ok(show.out.state.whatsNewOpen === true, "el menú no reabre el changelog");
+  return "flujo completo de pantalla y changelog";
+});
+
+let failed = 0;
+for (const [name, fn] of checks) {
+  try {
+    const detail = fn();
+    console.log("✓ " + name + " — " + detail);
+  } catch (e) {
+    failed += 1;
+    console.log("✗ " + name + " — " + e.message);
+  }
+}
+console.log("\n" + (checks.length - failed) + "/" + checks.length + " pruebas online correctas");
+process.exit(failed ? 1 : 0);

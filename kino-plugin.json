@@ -1,0 +1,71 @@
+{
+  "id": "kinora",
+  "name": "Kinora",
+  "version": "0.1.0",
+  "apiVersion": 19,
+  "entry": "plugin.js",
+  "icon": "icon.png",
+  "description": "Películas, series y anime de Kinora: TV en vivo, doblajes con bandera, calidades, subtítulos y descargas.",
+  "author": "JuanDEVYT",
+  "homepage": "https://github.com/JuanDEVYT/kino-plugin-kinora",
+  "hosts": [
+    "kinora.com.co"
+  ],
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "download",
+    "channels",
+    "screen"
+  ],
+  "screen": {
+    "label": "Kinora",
+    "labelEn": "Kinora",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir Kinora",
+      "labelEn": "Open Kinora"
+    },
+    "settingsIn": "screen"
+  },
+  "settings": [
+    {
+      "key": "audioLang",
+      "type": "select",
+      "label": "Doblaje preferido",
+      "labelEn": "Preferred dub",
+      "hint": "Idioma que se intenta primero al reproducir",
+      "hintEn": "Language tried first when playing",
+      "options": [
+        { "value": "es-MX", "label": "🇲🇽 Latino", "labelEn": "🇲🇽 Latin Spanish" },
+        { "value": "es-ES", "label": "🇪🇸 Castellano", "labelEn": "🇪🇸 Castilian" },
+        { "value": "en", "label": "🇺🇸 Inglés", "labelEn": "🇺🇸 English" },
+        { "value": "pt-BR", "label": "🇧🇷 Portugués", "labelEn": "🇧🇷 Portuguese" }
+      ],
+      "default": "es-MX"
+    }
+  ],
+  "categories": [
+    "movies",
+    "series",
+    "anime",
+    "live"
+  ],
+  "color": "#4EA8DE",
+  "theme": {
+    "accent": "#4EA8DE",
+    "onAccent": "#0A1628",
+    "background": "#0A1628",
+    "surface": "#0F2036",
+    "highlight": "#86B2FF"
+  },
+  "discoverable": true
+}

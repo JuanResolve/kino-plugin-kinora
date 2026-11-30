@@ -1,0 +1,16 @@
+const base = "https://kinora.com.co";
+const worker = "https://juan-kinora.juandiscordrpc.workers.dev";
+const a = await fetch(base + "/api/stream?id=438631&media=movie&lang=es-MX", { headers: { "User-Agent": "Kino/0.9.88 (plugin kinora)" } });
+const j = await a.json();
+const c = (a.headers.get("set-cookie") || "").split(";")[0];
+const o = new URL(base + j.streams[0].proxy_url);
+const wurl = worker + "/hls" + o.search + "&ck=" + encodeURIComponent(c);
+const r = await fetch(wurl, { headers: { "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 14)" } });
+const t = await r.text();
+console.log("master", r.status, "rewritten", !t.includes("/api/hls") && t.includes("ck="));
+const v = t.match(/\/hls\?[^\s"\r\n]+/);
+const vr = await fetch(worker + v[0], { headers: { "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 14)" } });
+const vt = await vr.text();
+const seg = vt.match(/\/hls\?[^\s"\r\n]+/);
+const sr = await fetch(worker + seg[0], { headers: { "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 14)" } });
+console.log("variant", vr.status, "segment", sr.status, sr.headers.get("content-type"));

@@ -36,6 +36,8 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 ## Registro de diagnóstico
 
+La v0.1.9 corrige el `403` del reproductor: el Worker reescribe las rutas relativas `/api/hls?…` del máster a `/hls?…&ck=…`, de modo que el máster, las variantes y los segmentos pasan todos por el Worker con la cookie.
+
 Al reproducir, el plugin escribe en el Registro del plugin lines como:
 
 ```

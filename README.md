@@ -34,6 +34,10 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 `test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
 
+## Novedades de la 0.1.1
+
+- Corregido el `403` al cargar el máster HLS: Kinora liga el token a la cookie que ya estaba en el jar cuando se pide `/api/stream`, no a la nueva de `Set-Cookie`. El plugin ahora guarda la cookie correcta **antes** de la petición, así que funciona también en reproducciones seguidas.
+
 ## Novedades de la 0.1.0
 
 - Primera versión: películas, series, anime y TV en vivo de Kinora, con subtítulos en línea, descargas y pantalla propia.

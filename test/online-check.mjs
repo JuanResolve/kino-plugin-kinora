@@ -61,6 +61,22 @@ check("resolve movie + calidades/doblajes", () => {
   return r.out.label + " | " + r.out.alternatives.map((a) => a.label).join(", ");
 });
 
+check("resolve en dos reproducciones seguidas", async () => {
+  rmSync(new URL("../.kino-cookies.json", import.meta.url), { force: true });
+  const first = run(["resolve", "movie:438631"]);
+  const second = run(["resolve", "movie:438631"]);
+  const probe = async (r) => {
+    const res = await fetch(r.out.url, {
+      headers: { "User-Agent": "Kino/0.9.88 (plugin kinora)", Cookie: r.out.headers.Cookie }
+    });
+    return res.status;
+  };
+  const s1 = await probe(first);
+  const s2 = await probe(second);
+  ok(s1 === 200 && s2 === 200, "el máster da " + s1 + " y " + s2 + " (el token no usa la cookie correcta)");
+  return "primer stream " + s1 + ", segundo " + s2;
+});
+
 check("resolve episodio", () => {
   const r = run(["resolve", "tv:90228:1:1"]);
   ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL inválida");
@@ -134,7 +150,7 @@ check("screenEvent open / tab / search / novedades", () => {
 let failed = 0;
 for (const [name, fn] of checks) {
   try {
-    const detail = fn();
+    const detail = await fn();
     console.log("✓ " + name + " — " + detail);
   } catch (e) {
     failed += 1;

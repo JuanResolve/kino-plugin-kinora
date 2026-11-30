@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "apiVersion": 19,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -12,6 +12,7 @@
     "kinora.com.co",
     "juan-kinora.juandiscordrpc.workers.dev"
   ],
+  "streamHosts": "any",
   "capabilities": [
     "search",
     "home",

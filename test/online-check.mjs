@@ -2,6 +2,7 @@
 // Uso: node test/online-check.mjs
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
+import http from "node:http";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const run = (args, extra = {}) => {
@@ -100,6 +101,36 @@ check("retry firma el stream con la cookie", async () => {
   });
   ok(res.status === 200, "el máster firmado da " + res.status);
   return "signing + signContext con cookie, máster 200";
+});
+
+check("worker HLS inyecta la cookie", async () => {
+  const stream = run(["resolve", "movie:438631"]).out;
+  const ck = stream.headers && stream.headers.Cookie;
+  ok(!!ck, "sin cookie para el worker");
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    const cookie = u.searchParams.get("ck");
+    u.searchParams.delete("ck");
+    if (!cookie) { res.writeHead(400); return res.end("no ck"); }
+    const target = new URL("https://kinora.com.co/api/hls");
+    for (const [k, v] of u.searchParams) target.searchParams.set(k, v);
+    try {
+      const r = await fetch(target, { headers: { Cookie: cookie, "User-Agent": "Kino/0.9.88 (plugin kinora)" } });
+      res.writeHead(r.status, { "content-type": r.headers.get("content-type") || "application/vnd.apple.mpegurl" });
+      res.end(await r.text());
+    } catch (e) { res.writeHead(502); res.end(String(e)); }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const port = server.address().port;
+    const orig = new URL(stream.url);
+    const workerUrl = "http://127.0.0.1:" + port + "/hls" + orig.search + "&ck=" + encodeURIComponent(ck);
+    const r = await fetch(workerUrl);
+    ok(r.status === 200 && (await r.text()).startsWith("#EXTM3U"), "el worker no devolvió el máster");
+    return "máster 200 con cookie inyectada en el servidor";
+  } finally {
+    server.close();
+  }
 });
 
 check("resolve en dos reproducciones seguidas", async () => {

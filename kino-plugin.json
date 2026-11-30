@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "apiVersion": 19,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -37,6 +37,14 @@
     "settingsIn": "screen"
   },
   "settings": [
+    {
+      "key": "proxyUrl",
+      "type": "url",
+      "label": "URL del proxy HLS",
+      "labelEn": "HLS proxy URL",
+      "hint": "Pega la URL de tu Worker (https://…). Sin ella se usa firma.",
+      "hintEn": "Paste your Worker URL (https://…). Otherwise signing is used."
+    },
     {
       "key": "audioLang",
       "type": "select",

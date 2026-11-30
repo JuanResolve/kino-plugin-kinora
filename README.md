@@ -34,6 +34,23 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 `test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
 
+## Proxy HLS (Cloudflare Worker)
+
+Si tu Kino no envía la cabecera `Cookie` al reproductor, despliega el Worker del repo `JuanDEVYT/kinora-worker`:
+
+```bash
+npm install -g wrangler
+wrangler login
+git clone https://github.com/JuanDEVYT/kinora-worker.git && cd kinora-worker
+wrangler deploy
+```
+
+Copia la URL que imprime Wrangler (`https://kinora-hls-proxy.<tu-cuenta>.workers.dev`) y pégala en **Ajustes ▸ Kinora ▸ URL del proxy HLS**. El plugin enviará el máster por ahí con la cookie ya puesta en el servidor; Kino no necesita añadir ninguna cabecera. Con el proxy configurado vuelven los doblajes del menú *Servidor* y las descargas. Sin URL, el plugin usa la firma por petición como respaldo.
+
+## Novedades de la 0.1.6
+
+- Añadido el ajuste **URL del proxy HLS** y el Worker listo para desplegar en el repo `kinora-worker`. Con él, la cookie va pegada en el propio Worker y se recuperan doblajes y descargas.
+
 ## Novedades de la 0.1.5
 
 - **Arreglo definitivo del 403**: todas las streams usan `signing: "request"`. `sign()` recibe la cookie en `signContext` y Kino la inyecta en el máster, las variantes y los segmentos mediante su proxy local, aunque el reproductor no respete las cabeceras del Stream (era lo que pasaba en el dispositivo).

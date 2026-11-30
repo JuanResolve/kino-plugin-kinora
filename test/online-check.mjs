@@ -5,7 +5,8 @@ import { rmSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const run = (args, extra = {}) => {
-  const r = spawnSync(process.execPath, ["sdk/run.mjs", ".", ...args], {
+  const ordered = args[0] && args[0].startsWith("--") ? args : [".", ...args];
+  const r = spawnSync(process.execPath, ["sdk/run.mjs", ...ordered], {
     cwd: root, encoding: "utf8", maxBuffer: 40 * 1024 * 1024, ...extra
   });
   const stderr = r.stderr || "";
@@ -89,6 +90,17 @@ check("resolve movie + calidades/doblajes", () => {
   ok(r.out.alternatives.every((a) => a.label.codePointAt(0) >= 0x1F1E6 && a.label.codePointAt(0) <= 0x1F1FF), "sin bandera en alternativas");
   ok(r.out.alternatives.every((a) => a.ref.indexOf("plain") > 0), "alternativas no diferidas");
   return r.out.label + " | " + r.out.alternatives.map((a) => a.label).join(", ");
+});
+
+check("retry firma el stream con la cookie", async () => {
+  const r = run(["--retry", "expired:1:403", ".", "resolve", "movie:438631"]);
+  ok(r.out.signing === true, "el reintento no pidió firma por petición");
+  ok(r.out.signContext && r.out.signContext.includes("kinora_media="), "signContext sin cookie");
+  const res = await fetch(r.out.url, {
+    headers: { "User-Agent": "Kino/0.9.88 (plugin kinora)", Cookie: r.out.headers.Cookie }
+  });
+  ok(res.status === 200, "el máster firmado da " + res.status);
+  return "signing + signContext con cookie, máster 200";
 });
 
 check("resolve en dos reproducciones seguidas", async () => {

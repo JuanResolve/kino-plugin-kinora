@@ -34,6 +34,11 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 `test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
 
+## Novedades de la 0.1.4
+
+- Si el reproductor recibe un `403`, Kino vuelve a llamar a `resolve` con `retry` y el plugin devuelve un stream firmado: `sign()` inyecta la cookie `kinora_media` en cada petición mediante el proxy local de Kino. El primer intento mantiene los doblajes del menú *Servidor* y las descargas.
+- Al iniciar, el plugin escribe en el Registro: `v0.1.4 - Creado por JuandreXter`. Así puedes confirmar que Kino cargó esta versión.
+
 ## Novedades de la 0.1.3
 
 - El `icon.png` tiene fondo blanco en lugar de transparente, para que no se vea azul sobre el tema del plugin.

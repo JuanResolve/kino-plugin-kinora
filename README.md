@@ -34,6 +34,18 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 `test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
 
+## Registro de diagnóstico
+
+Al reproducir, el plugin escribe en el Registro del plugin lines como:
+
+```
+[kinora] resolve ref=movie:438631 worker=yes cookie=yes
+[kinora] master http 200 quality 720p
+[kinora] stream mode=worker host=juan-kinora.juandiscordrpc.workers.dev dubs=4 signing=no
+```
+
+No se registran valores de cookie ni tokens. Si algo falla, también aparece `api … -> http …` o `master http …`.
+
 ## Proxy HLS (Cloudflare Worker)
 
 Ya está desplegado en **`https://juan-kinora.juandiscordrpc.workers.dev`** y es el valor por defecto: no hay que pegar nada en Ajustes. Si quieres usar tu propio Worker, pega su URL; si quieres volver a la firma por petición, escribe `off`.

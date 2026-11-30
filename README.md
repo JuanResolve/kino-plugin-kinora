@@ -54,9 +54,6 @@ El Worker ya no responde sin token: al instalar el plugin **no se puede reproduc
 
 1. En <https://secrets.kinoverse.app> guarda este JSON para el repo `JuanDEVYT/kino-plugin-kinora`:
 
-```json
-{"token":"3805e96b87212bbd097978b9510e97b1e72d78243ae6af603720b3085ec6da97"}
-```
 
 2. Abre la pantalla del plugin en Kino y pulsa **Autenticar y activar** (muestra «Activando...» 3 segundos). El plugin lee el secreto con `kino.vault.get()` y lo guarda en `kino.storage`.
 

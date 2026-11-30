@@ -27,6 +27,36 @@ check("search dune", () => {
   return r.out.items.length + " resultados";
 });
 
+check("sin títulos no estrenados", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const api = async (p) => (await fetch("https://kinora.com.co" + p, {
+    headers: { "User-Agent": "Kino/0.9.88 (plugin kinora)" }
+  })).json();
+  const [h, s, b] = await Promise.all([
+    api("/api/home?ui_lang=es-MX"),
+    api("/api/search?q=avengers&type=all&audio=all&batch=1"),
+    api("/api/browse?media=movie&category=popular&batch=1")
+  ]);
+  const future = new Set();
+  const collect = (arr) => (arr || []).forEach((x) => {
+    if (x.date && String(x.date).slice(0, 10) > today) future.add(x.title);
+  });
+  collect(h.hero);
+  (h.rows || []).forEach((r) => collect(r.items));
+  collect(s.results);
+  collect(b.items);
+  ok(future.size > 0, "la API ya no devuelve estrenos futuros (revisar el criterio)");
+
+  const titles = new Set();
+  const hh = run(["home"]);
+  (hh.out || []).forEach((row) => (row.items || []).forEach((i) => titles.add(i.title)));
+  (run(["search", "avengers"]).out.items || []).forEach((i) => titles.add(i.title));
+  (run(["browse", "browse|movie|popular"]).out.items || []).forEach((i) => titles.add(i.title));
+  const leaked = [...future].filter((t) => titles.has(t));
+  ok(leaked.length === 0, "títulos futuros en el catálogo: " + leaked.join(", "));
+  return future.size + " estrenos futuros detectados y 0 filtrados";
+});
+
 check("home", () => {
   const r = run(["home"]);
   ok(Array.isArray(r.out) && r.out.length >= 4, "home sin filas");

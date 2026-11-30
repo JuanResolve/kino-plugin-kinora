@@ -1,7 +1,7 @@
 // Prueba online contra la API real de Kinora. No se usa en CI (requiere red).
 // Uso: node test/online-check.mjs
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import http from "node:http";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -20,6 +20,32 @@ const run = (args, extra = {}) => {
 const checks = [];
 const check = (name, fn) => checks.push([name, fn]);
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+const TEST_TOKEN = "TU_TOKEN_AQUI";
+const store = root.replace(/\/$/, "") + "/.kino-storage.json";
+const setCredential = () => writeFileSync(store, JSON.stringify({ credential: TEST_TOKEN }));
+setCredential();
+
+check("activacion con vault y retardo de 3s", () => {
+  rmSync(store, { force: true });
+  const locked = run(["screen"]);
+  ok(locked.out.type === "scaffold" && JSON.stringify(locked.out).includes("kinora_activate_btn"),
+    "sin pantalla de activacion");
+  const resolveLocked = run(["resolve", "movie:438631"]);
+  ok(resolveLocked.status !== 0 && /auth_required/.test(resolveLocked.stderr),
+    "el resolve funciono sin activar");
+  const started = Date.now();
+  const activated = run(["screenEvent", "activate"], {
+    env: { ...process.env, KINO_VAULT_SECRET: JSON.stringify({ token: TEST_TOKEN }) }
+  });
+  const elapsed = Date.now() - started;
+  ok(elapsed >= 2900, "el retardo fue de solo " + elapsed + " ms");
+  ok(activated.out.state && !activated.out.state.error, "activacion fallo: " + (activated.out.state && activated.out.state.error));
+  ok(existsSync(store) && JSON.parse(readFileSync(store, "utf8")).credential === TEST_TOKEN,
+    "credencial no guardada");
+  setCredential();
+  return "activado en " + elapsed + " ms";
+});
 
 check("search dune", () => {
   const r = run(["search", "dune"]);
@@ -200,7 +226,7 @@ check("screen (TV)", () => {
 });
 
 check("screenEvent open / tab / search / novedades", () => {
-  rmSync(new URL("../.kino-storage.json", import.meta.url), { force: true });
+  setCredential();
   const open = run(["screenEvent", "open"]);
   ok(open.out.state.rows.length > 0, "open no cargó filas");
   ok(open.out.state.whatsNew === true, "changelog no aparece en la primera apertura");

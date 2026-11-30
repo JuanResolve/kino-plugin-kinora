@@ -4,7 +4,8 @@ const a = await fetch(base + "/api/stream?id=438631&media=movie&lang=es-MX", { h
 const j = await a.json();
 const c = (a.headers.get("set-cookie") || "").split(";")[0];
 const o = new URL(base + j.streams[0].proxy_url);
-const wurl = worker + "/hls" + o.search + "&ck=" + encodeURIComponent(c);
+const token = "TU_TOKEN_AQUI";
+const wurl = worker + "/hls" + o.search + "&t=" + encodeURIComponent(token) + "&ck=" + encodeURIComponent(c);
 const r = await fetch(wurl, { headers: { "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 14)" } });
 const t = await r.text();
 console.log("master", r.status, "rewritten", !t.includes("/api/hls") && t.includes("ck="));

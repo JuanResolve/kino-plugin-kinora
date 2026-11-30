@@ -48,6 +48,22 @@ Al reproducir, el plugin escribe en el Registro del plugin lines como:
 
 No se registran valores de cookie ni tokens. Si algo falla, también aparece `api … -> http …` o `master http …`.
 
+## Activación (vault)
+
+El Worker ya no responde sin token: al instalar el plugin **no se puede reproducir** hasta activarlo.
+
+1. En <https://secrets.kinoverse.app> guarda este JSON para el repo `JuanDEVYT/kino-plugin-kinora`:
+
+```json
+{"token":"3805e96b87212bbd097978b9510e97b1e72d78243ae6af603720b3085ec6da97"}
+```
+
+2. Abre la pantalla del plugin en Kino y pulsa **Autenticar y activar** (muestra «Activando...» 3 segundos). El plugin lee el secreto con `kino.vault.get()` y lo guarda en `kino.storage`.
+
+El token también está como secreto `KINORA_TOKEN` en el Worker (`wrangler secret put KINORA_TOKEN`). El plugin lo envía en la URL del HLS; el Worker lo valida y nunca lo reenvía a Kinora ni lo escribe en logs.
+
+El repo tiene el topic `kino-plugin` y el manifiesto firmado, requisitos del vault.
+
 ## Proxy HLS (Cloudflare Worker)
 
 Ya está desplegado en **`https://juan-kinora.juandiscordrpc.workers.dev`** y es el valor por defecto: no hay que pegar nada en Ajustes. Si quieres usar tu propio Worker, pega su URL; si quieres volver a la firma por petición, escribe `off`.

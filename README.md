@@ -36,6 +36,10 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 ## Proxy HLS (Cloudflare Worker)
 
+Ya está desplegado en **`https://juan-kinora.juandiscordrpc.workers.dev`** y es el valor por defecto: no hay que pegar nada en Ajustes. Si quieres usar tu propio Worker, pega su URL; si quieres volver a la firma por petición, escribe `off`.
+
+Verificado en vivo: máster, variante y segmento devueltos por el Worker con `200` (`video/mp2t`).
+
 Si tu Kino no envía la cabecera `Cookie` al reproductor, despliega el Worker del repo `JuanDEVYT/kinora-worker`:
 
 ```bash

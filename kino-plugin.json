@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "apiVersion": 19,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -9,7 +9,8 @@
   "author": "JuanDEVYT",
   "homepage": "https://github.com/JuanDEVYT/kino-plugin-kinora",
   "hosts": [
-    "kinora.com.co"
+    "kinora.com.co",
+    "juan-kinora.juandiscordrpc.workers.dev"
   ],
   "capabilities": [
     "search",

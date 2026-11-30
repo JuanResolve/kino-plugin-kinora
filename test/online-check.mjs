@@ -82,18 +82,17 @@ check("episodes", () => {
   return r.out.episodes.length + " episodios";
 });
 
-check("resolve movie + firma y calidad", () => {
+check("resolve movie + proxy y doblajes", () => {
   const r = run(["resolve", "movie:438631"]);
-  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL de stream inválida");
-  ok(r.out.headers && r.out.headers.Cookie.startsWith("kinora_media="), "sin cookie de media");
+  ok(r.out.url.startsWith("https://juan-kinora.juandiscordrpc.workers.dev/hls"), "no usa el Worker desplegado");
   ok(r.out.label && /p|HD/.test(r.out.label), "sin calidad en label: " + r.out.label);
-  ok(r.out.signing === true, "el stream no está firmado para inyectar la cookie");
-  ok(r.out.signContext && r.out.signContext.includes("kinora_media="), "signContext sin cookie");
-  return r.out.label + " | firmado";
+  ok(!r.out.signing, "con Worker no debe firmar");
+  ok(Array.isArray(r.out.alternatives) && r.out.alternatives.length > 0, "sin doblajes en Servidor");
+  return r.out.label + " | " + r.out.alternatives.map((a) => a.label).join(", ");
 });
 
 check("retry firma el stream con la cookie", async () => {
-  const r = run(["--retry", "expired:1:403", ".", "resolve", "movie:438631"]);
+  const r = run(["--config", "proxyUrl=off", "--retry", "expired:1:403", ".", "resolve", "movie:438631"]);
   ok(r.out.signing === true, "el reintento no pidió firma por petición");
   ok(r.out.signContext && r.out.signContext.includes("kinora_media="), "signContext sin cookie");
   const res = await fetch(r.out.url, {
@@ -104,7 +103,7 @@ check("retry firma el stream con la cookie", async () => {
 });
 
 check("worker HLS inyecta la cookie", async () => {
-  const stream = run(["resolve", "movie:438631"]).out;
+  const stream = run(["--config", "proxyUrl=off", ".", "resolve", "movie:438631"]).out;
   const ck = stream.headers && stream.headers.Cookie;
   ok(!!ck, "sin cookie para el worker");
   const server = http.createServer(async (req, res) => {
@@ -138,9 +137,9 @@ check("resolve en dos reproducciones seguidas", async () => {
   const first = run(["resolve", "movie:438631"]);
   const second = run(["resolve", "movie:438631"]);
   const probe = async (r) => {
-    const res = await fetch(r.out.url, {
-      headers: { "User-Agent": "Kino/0.9.88 (plugin kinora)", Cookie: r.out.headers.Cookie }
-    });
+    const headers = { "User-Agent": "Kino/0.9.88 (plugin kinora)" };
+    if (r.out.headers && r.out.headers.Cookie) headers.Cookie = r.out.headers.Cookie;
+    const res = await fetch(r.out.url, { headers });
     return res.status;
   };
   const s1 = await probe(first);
@@ -151,21 +150,21 @@ check("resolve en dos reproducciones seguidas", async () => {
 
 check("resolve episodio", () => {
   const r = run(["resolve", "tv:90228:1:1"]);
-  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL inválida");
+  ok(r.out.url.indexOf("/hls?") > 0, "URL inválida");
   return r.out.label;
 });
 
 check("resolve doblaje concreto", () => {
   const ref = "movie:438631|lang=es-ES|plain";
   const r = run(["resolve", ref]);
-  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "el doblaje no reproduce");
-  ok(r.out.signing === true, "el doblaje no está firmado");
+  ok(r.out.url.startsWith("https://juan-kinora.juandiscordrpc.workers.dev/hls"), "el doblaje no usa el Worker");
+  ok(!r.out.signing, "el doblaje no debe firmarse con Worker");
   return ref + " -> " + r.out.label;
 });
 
 check("resolve canal en vivo", () => {
   const r = run(["resolve", "live:redbull-tv"]);
-  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "canal sin stream");
+  ok(r.out.url.indexOf("/hls?") > 0, "canal sin stream");
   return r.out.label;
 });
 

@@ -81,15 +81,14 @@ check("episodes", () => {
   return r.out.episodes.length + " episodios";
 });
 
-check("resolve movie + calidades/doblajes", () => {
+check("resolve movie + firma y calidad", () => {
   const r = run(["resolve", "movie:438631"]);
   ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "URL de stream inválida");
   ok(r.out.headers && r.out.headers.Cookie.startsWith("kinora_media="), "sin cookie de media");
   ok(r.out.label && /p|HD/.test(r.out.label), "sin calidad en label: " + r.out.label);
-  ok(Array.isArray(r.out.alternatives) && r.out.alternatives.length > 0, "sin alternativas de doblaje");
-  ok(r.out.alternatives.every((a) => a.label.codePointAt(0) >= 0x1F1E6 && a.label.codePointAt(0) <= 0x1F1FF), "sin bandera en alternativas");
-  ok(r.out.alternatives.every((a) => a.ref.indexOf("plain") > 0), "alternativas no diferidas");
-  return r.out.label + " | " + r.out.alternatives.map((a) => a.label).join(", ");
+  ok(r.out.signing === true, "el stream no está firmado para inyectar la cookie");
+  ok(r.out.signContext && r.out.signContext.includes("kinora_media="), "signContext sin cookie");
+  return r.out.label + " | firmado";
 });
 
 check("retry firma el stream con la cookie", async () => {
@@ -125,12 +124,11 @@ check("resolve episodio", () => {
   return r.out.label;
 });
 
-check("resolve alternativa diferida", () => {
-  const first = run(["resolve", "movie:438631"]);
-  const ref = first.out.alternatives[0].ref;
+check("resolve doblaje concreto", () => {
+  const ref = "movie:438631|lang=es-ES|plain";
   const r = run(["resolve", ref]);
-  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "alternativa no reproduce");
-  ok(!r.out.alternatives, "alternativa anidada (debe ser hoja)");
+  ok(r.out.url.startsWith("https://kinora.com.co/api/hls"), "el doblaje no reproduce");
+  ok(r.out.signing === true, "el doblaje no está firmado");
   return ref + " -> " + r.out.label;
 });
 
@@ -176,6 +174,7 @@ check("screenEvent open / tab / search / novedades", () => {
   const open = run(["screenEvent", "open"]);
   ok(open.out.state.rows.length > 0, "open no cargó filas");
   ok(open.out.state.whatsNew === true, "changelog no aparece en la primera apertura");
+  ok(open.out.state.heroLangs && open.out.state.heroLangs.length > 1, "sin botones de doblaje en el hero");
   const tab = run(["screenEvent", "tab", "peliculas"]);
   ok(tab.out.state.tab === "peliculas" && tab.out.state.rows.length > 0, "cambio de tab falló");
   const search = run(["screenEvent", "search", "", "\"dune\"", "--trigger", "submit"]);

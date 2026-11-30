@@ -34,6 +34,12 @@ node test/online-check.mjs              # 13 comprobaciones contra la web real
 
 `test/online-check.mjs` verifica búsqueda, Inicio, paginación, episodios, stream con cookie, alternativas con bandera y calidad, canal en vivo, subtítulos, pantalla en teléfono y TV, y todo el flujo del changelog.
 
+## Novedades de la 0.1.5
+
+- **Arreglo definitivo del 403**: todas las streams usan `signing: "request"`. `sign()` recibe la cookie en `signContext` y Kino la inyecta en el máster, las variantes y los segmentos mediante su proxy local, aunque el reproductor no respete las cabeceras del Stream (era lo que pasaba en el dispositivo).
+- Los doblajes siguen disponibles como botones bajo el héroe de la pantalla (🇲🇽 / 🇪🇸 / 🇺🇸…), porque Kino descarta `alternatives` cuando el stream es firmado.
+- Nota: Kino no permite descargar streams firmados; el botón de descarga puede aparecer pero no completarse. Para recuperar descargas y el menú *Servidor* con doblajes hace falta un proxy propio.
+
 ## Novedades de la 0.1.4
 
 - Si el reproductor recibe un `403`, Kino vuelve a llamar a `resolve` con `retry` y el plugin devuelve un stream firmado: `sign()` inyecta la cookie `kinora_media` en cada petición mediante el proxy local de Kino. El primer intento mantiene los doblajes del menú *Servidor* y las descargas.

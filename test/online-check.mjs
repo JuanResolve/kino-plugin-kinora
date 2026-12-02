@@ -229,8 +229,8 @@ check("subtitles movie", () => {
 check("screen (teléfono)", () => {
   const r = run(["screen"]);
   ok(r.out.type === "scaffold" && r.out.appBar.mergeWithKinoBar === true, "barra no compacta");
-  const tabs = JSON.stringify(r.out).match(/"value":"(inicio|peliculas|series|tv|novedades)"/g) || [];
-  ok(tabs.length >= 5, "sin navbar");
+  const tabs = JSON.stringify(r.out).match(/"value":"(inicio|peliculas|series|tv)"/g) || [];
+  ok(tabs.length >= 4, "sin navbar");
   ok(JSON.stringify(r.out).includes("data:image/png;base64,"), "sin logo");
   return "barra compacta, navbar y logo";
 });
@@ -241,23 +241,17 @@ check("screen (TV)", () => {
   return "árbol TV válido";
 });
 
-check("screenEvent open / tab / search / novedades", () => {
+check("screenEvent open / tab / search / servidor", () => {
   setCredential();
   const open = run(["screenEvent", "open"]);
   ok(open.out.state.rows.length > 0, "open no cargó filas");
-  ok(open.out.state.whatsNew === true, "changelog no aparece en la primera apertura");
+  ok(open.out.state.whatsNew === undefined, "sigue apareciendo el changelog");
   ok(open.out.state.heroLangs && open.out.state.heroLangs.length > 1, "sin botones de doblaje en el hero");
   const tab = run(["screenEvent", "tab", "peliculas"]);
   ok(tab.out.state.tab === "peliculas" && tab.out.state.rows.length > 0, "cambio de tab falló");
   const search = run(["screenEvent", "search", "", "\"dune\"", "--trigger", "submit"]);
   ok(search.out.state.searchItems.length > 0, "búsqueda en pantalla sin resultados");
-  const dismiss = run(["screenEvent", "whats_new_dismiss"]);
-  ok(dismiss.out.state.whatsNew === false, "no se guardó el changelog visto");
-  const again = run(["screenEvent", "open"]);
-  ok(again.out.state.whatsNew === false, "el aviso de novedades vuelve a salir");
-  const show = run(["screenEvent", "show_whats_new"]);
-  ok(show.out.state.whatsNewOpen === true, "el menú no reabre el changelog");
-  return "flujo completo de pantalla y changelog";
+  return "flujo completo de pantalla";
 });
 
 let failed = 0;

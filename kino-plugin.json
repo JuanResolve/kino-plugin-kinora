@@ -1,11 +1,11 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "Películas, series y anime de Kinora: TV en vivo, doblajes con bandera, calidades, subtítulos y descargas.",
+  "description": "Películas, series y anime de Kinora: TV en vivo, doblajes, calidades, subtítulos y descargas.",
   "author": "JuanDEVYT",
   "homepage": "https://github.com/JuanDEVYT/kino-plugin-kinora",
   "hosts": [
@@ -44,10 +44,10 @@
     {
       "key": "proxyUrl",
       "type": "url",
-      "label": "URL del proxy HLS",
-      "labelEn": "HLS proxy URL",
-      "hint": "Pega la URL de tu Worker (https://…). Sin ella se usa firma.",
-      "hintEn": "Paste your Worker URL (https://…). Otherwise signing is used."
+      "label": "Servidor HLS",
+      "labelEn": "HLS server",
+      "hint": "Déjalo vacío para usar el servidor de Kinora.",
+      "hintEn": "Leave it empty to use the Kinora server."
     },
     {
       "key": "audioLang",
@@ -79,6 +79,16 @@
         }
       ],
       "default": "es-MX"
+    },
+    {
+      "key": "about",
+      "type": "help",
+      "label": "Acerca de",
+      "labelEn": "About",
+      "title": "Acerca de Kinora",
+      "titleEn": "About Kinora",
+      "body": "Kinora, un plugin para ver tus series y películas favoritas, aún en beta, experimental. Usa servidores de JuanResolve. Kinora será siempre gratis, los servidores son mantenidos por JuandreXter, sin planes de cobrar por este servicio.",
+      "bodyEn": "Kinora, a plugin for watching your favorite series and movies, still in beta and experimental. It uses JuanResolve servers. Kinora will always be free; the servers are maintained by JuandreXter, with no plans to charge for this service."
     }
   ],
   "categories": [
@@ -98,6 +108,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "ac71f7948497f10b73239f442ec227ad27ed7942a6fb2f4834c7958dd2fc59c14472cf02b691af62adaa851fcc428c30474b3242b6a79ff695ab17e47429750d"
+    "value": "60014953df0f76fee57c848eb13071e41c45b16722120e121ef2ce97d63f09a402499c7a97c52c281c19399b878cc2e72646ac1ff708c7a4a1a0fa975d92ae0c"
   }
 }

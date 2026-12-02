@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import http from "node:http";
+import { rewritePlaylist } from "../worker/proxy.js";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const run = (args, extra = {}) => {
@@ -27,24 +28,28 @@ const setCredential = () => writeFileSync(store, JSON.stringify({ credential: TE
 setCredential();
 
 check("activacion con vault y retardo de 3s", () => {
-  rmSync(store, { force: true });
-  const locked = run(["screen"]);
-  ok(locked.out.type === "scaffold" && JSON.stringify(locked.out).includes("kinora_activate_btn"),
-    "sin pantalla de activacion");
-  const resolveLocked = run(["resolve", "movie:438631"]);
-  ok(resolveLocked.status !== 0 && /auth_required/.test(resolveLocked.stderr),
-    "el resolve funciono sin activar");
-  const started = Date.now();
-  const activated = run(["screenEvent", "activate"], {
-    env: { ...process.env, KINO_VAULT_SECRET: JSON.stringify({ token: TEST_TOKEN }) }
-  });
-  const elapsed = Date.now() - started;
-  ok(elapsed >= 2900, "el retardo fue de solo " + elapsed + " ms");
-  ok(activated.out.state && !activated.out.state.error, "activacion fallo: " + (activated.out.state && activated.out.state.error));
-  ok(existsSync(store) && JSON.parse(readFileSync(store, "utf8")).credential === TEST_TOKEN,
-    "credencial no guardada");
-  setCredential();
-  return "activado en " + elapsed + " ms";
+  try {
+    setCredential();
+    rmSync(store, { force: true });
+    const locked = run(["screen"]);
+    ok(locked.out.type === "scaffold" && JSON.stringify(locked.out).includes("kinora_activate_btn"),
+      "sin pantalla de activacion");
+    const resolveLocked = run(["resolve", "movie:438631"]);
+    ok(resolveLocked.status !== 0 && /auth_required/.test(resolveLocked.stderr),
+      "el resolve funciono sin activar");
+    const started = Date.now();
+    const activated = run(["screenEvent", "activate"], {
+      env: { ...process.env, KINO_VAULT_SECRET: JSON.stringify({ token: TEST_TOKEN }) }
+    });
+    const elapsed = Date.now() - started;
+    ok(elapsed >= 2900, "el retardo fue de solo " + elapsed + " ms");
+    ok(activated.out.state && !activated.out.state.error, "activacion fallo: " + (activated.out.state && activated.out.state.error));
+    ok(existsSync(store) && JSON.parse(readFileSync(store, "utf8")).credential === TEST_TOKEN,
+      "credencial no guardada");
+    return "activado en " + elapsed + " ms";
+  } finally {
+    setCredential();
+  }
 });
 
 check("search dune", () => {
@@ -126,6 +131,17 @@ check("retry firma el stream con la cookie", async () => {
   });
   ok(res.status === 200, "el máster firmado da " + res.status);
   return "signing + signContext con cookie, máster 200";
+});
+
+check("worker propaga token y cookie a variantes", () => {
+  const out = rewritePlaylist(
+    '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n/api/hls?u=abc&e=0\n',
+    "kinora_media=abc", "test-token"
+  );
+  ok(!out.includes("/api/hls"), "no reescribió la ruta");
+  ok(out.includes("t=test-token"), "la variante no lleva el token");
+  ok(out.includes("ck="), "la variante no lleva la cookie");
+  return "t y ck en cada variante";
 });
 
 check("worker HLS inyecta la cookie", async () => {

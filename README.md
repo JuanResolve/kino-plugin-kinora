@@ -18,7 +18,7 @@ La primera vez, abre la pantalla del plugin y pulsa **Autenticar y activar**.
 
 ## Qué incluye
 
-- Catálogo con búsqueda, Inicio, Películas, Series, TV y Novedades.
+- Catálogo con búsqueda, Inicio, Películas, Series y TV. Inicio y los listados se sirven desde el servidor, que cada hora comprueba qué títulos tienen video disponible.
 - Calidad y doblajes (Latino, Castellano, Inglés…) en el menú *Servidor*.
 - Si un título no está en el idioma elegido, se prueba el siguiente de la lista.
 - TV en vivo, subtítulos en línea y descargas.

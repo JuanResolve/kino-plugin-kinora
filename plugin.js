@@ -6,7 +6,7 @@
 const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
-const VERSION = "4.6.0";
+const VERSION = "4.6.1";
 const CREDENTIAL_KEY = "credential";
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAEACAYAAACOKzdSAAAAdUlEQVR42u3ZwQ3AIAxD0YB66gCdoftP2A1KpUoIksfZir8dxIV2Xne8nR6DMxQcEdFYmPB1Qg6LCZBFdrEFQw7IIikURUBQWtD1oMl6MTvIRJAYpjGIyWI7Cz2AXA1STBMKrts2TXBhNnxh/n8dEhAQrCl4ABLWBOEWaNxuAAAAAElFTkSuQmCC";
 const RANK_ART = [
@@ -987,49 +987,6 @@ function topNode(row) {
   };
 }
 
-const MOODS = [
-  { label: "Para reír", labelEn: "Laughs", genres: ["Comedia"], color: "primaryContainer" },
-  { label: "Adrenalina", labelEn: "Adrenaline", genres: ["Acción", "Acción y aventura"], color: "surfaceVariant" },
-  { label: "Suspenso", labelEn: "Suspense", genres: ["Thriller", "Misterio", "Crimen"], color: "surfaceVariant" },
-  { label: "Terror", labelEn: "Horror", genres: ["Terror"], color: "primaryContainer" },
-  { label: "En familia", labelEn: "Family", genres: ["Familia", "Animación", "Infantil"], color: "primaryContainer" },
-  { label: "Romance", labelEn: "Romance", genres: ["Romance"], color: "surfaceVariant" }
-];
-
-function moodsNode() {
-  return {
-    type: "Column", key: "kinora_moods", gap: 8,
-    children: [
-      { type: "Text", key: "kinora_moods_title", text: "¿Qué te provoca?", textEn: "What are you in the mood for?", style: "h4", bold: true },
-      {
-        type: "GridView", key: "kinora_moods_grid", columns: { compact: 2, medium: 3, expanded: 6 }, gap: 8,
-        children: MOODS.map((m, i) => ({
-          type: "Column", key: "kinora_mood_" + i, h: 80, radius: "medium", background: m.color,
-          mainAxisAlignment: "center", crossAxisAlignment: "center", onTap: "mood." + i,
-          children: [{ type: "Text", key: "kinora_mood_text_" + i, text: m.label, textEn: m.labelEn, style: "h5", bold: true, textAlign: "center" }]
-        }))
-      }
-    ]
-  };
-}
-
-async function moodItems(mood) {
-  let rows = await home();
-  const seen = {};
-  const out = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const list = rows[i].items || [];
-    for (let j = 0; j < list.length && out.length < 30; j += 1) {
-      const item = list[j];
-      const genres = item.genres || [];
-      if (seen[item.ref] || !genres.some((g) => mood.genres.indexOf(g) >= 0)) continue;
-      seen[item.ref] = true;
-      out.push(compact(item));
-    }
-  }
-  return out;
-}
-
 export async function settingsStatus() {
   const server = await activeServer();
   return {
@@ -1058,7 +1015,6 @@ function homeBody(s, active, insets) {
     }
     const top = active === "inicio" ? rankRow(rows) : null;
     if (top) below.push(topNode(top));
-    let moodsDone = false;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
       if (top && row.id === top.id) continue;
@@ -1066,7 +1022,6 @@ function homeBody(s, active, insets) {
         type: "titleRail", key: "kinora_rail_" + row.id,
         title: row.title, items: row.items, ref: row.ref || undefined, size: "medium"
       });
-      if (active === "inicio" && !moodsDone) { below.push(moodsNode()); moodsDone = true; }
     }
   }
   if (s.server) {
@@ -1125,16 +1080,6 @@ export async function screen(ctx) {
       nodes.push({ type: "Text", key: "kinora_search_empty", text: "Sin resultados para " + s.query, textEn: "No results for " + s.query, color: "muted" });
     }
     return subScreen("kinora_search", "Buscar", "Search", nodes);
-  }
-
-  if (s.view === "mood" && MOODS[s.mood]) {
-    const m = MOODS[s.mood];
-    const items = s.moodItems || [];
-    return subScreen("kinora_mood_view", m.label, m.labelEn, [
-      items.length
-        ? { type: "titleGrid", key: "kinora_mood_results", items: items, columns: { compact: 3, medium: 4, expanded: 6 } }
-        : { type: "Text", key: "kinora_mood_empty", text: "No hay títulos de este tipo por ahora.", textEn: "Nothing here for now.", color: "muted" }
-    ]);
   }
 
   const caps = (ctx && ctx.caps) || [];
@@ -1324,15 +1269,6 @@ export async function screenEvent(ev) {
     return { state: { view: "search", query: "", searchItems: [] }, ui: [{ focus: "kinora_q" }] };
   }
 
-  const moodMatch = /^mood\.(\d+)$/.exec(name);
-  if (moodMatch && MOODS[Number(moodMatch[1])]) {
-    const index = Number(moodMatch[1]);
-    let items = [];
-    try { items = await moodItems(MOODS[index]); }
-    catch (e) { return { state: {}, toast: "No se pudo cargar" }; }
-    return { state: { view: "mood", mood: index, moodItems: items } };
-  }
-
   if (name === "search") {
     const q = typeof value === "string" ? value.trim() : "";
     if (!q) return { state: { query: "", searchItems: [] } };
@@ -1354,9 +1290,9 @@ export async function screenEvent(ev) {
   const navMatch = /^nav\.(.+)$/.exec(name);
   if (navMatch) {
     const target = navMatch[1];
-    // Volver desde buscar, menú o un ánimo conserva lo ya cargado.
+    // Volver desde buscar o el menú conserva lo ya cargado.
     if (target === "home" && s.view && s.view !== "home") {
-      return { state: { view: "home", moodItems: [], searchItems: [], query: "" } };
+      return { state: { view: "home", searchItems: [], query: "" } };
     }
     const tab = TABS.some((t) => t.value === target) ? target : "inicio";
     let loaded;

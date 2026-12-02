@@ -348,29 +348,38 @@ async function activeServer() {
 
 // Catálogo del servidor: solo títulos con stream comprobado.
 const CATALOG_MS = 10 * 60 * 1000;
+const CATALOG_RETRY_MS = 3 * 60 * 1000;
 let catalogCache = null;
 
 async function catalogRows() {
   const worker = proxyBase();
   const token = credential();
   if (!worker || !token) return null;
-  if (catalogCache && Date.now() - catalogCache.at < CATALOG_MS) return catalogCache.rows;
+  if (catalogCache) {
+    const ttl = catalogCache.rows ? CATALOG_MS : CATALOG_RETRY_MS;
+    if (Date.now() - catalogCache.at < ttl) return catalogCache.rows;
+  }
   try {
     const r = await kino.fetch(worker + "/catalog?t=" + encodeURIComponent(token), {
-      timeoutMs: 15000, maxBytes: 400000
+      timeoutMs: 6000, maxBytes: 400000
     });
     if (!r.ok) {
       note("catalog http " + r.status);
+      catalogCache = { at: Date.now(), rows: null };
       return null;
     }
     const data = await r.json();
     const rows = data && data.rows;
-    if (!rows || !rows.length) return null;
+    if (!rows || !rows.length) {
+      catalogCache = { at: Date.now(), rows: null };
+      return null;
+    }
     catalogCache = { at: Date.now(), rows: rows };
     note("catalog rows=" + rows.length + " total=" + (data.total || "?"));
     return rows;
   } catch (e) {
     note("catalog error " + (e && e.code ? e.code : "unknown"));
+    catalogCache = { at: Date.now(), rows: null };
     return null;
   }
 }

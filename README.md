@@ -24,6 +24,10 @@ La primera vez, abre la pantalla del plugin y pulsa **Autenticar y activar**.
 - TV en vivo, subtítulos en línea y descargas.
 - Pantalla propia con logo, pestañas y menú de opciones.
 
+## Acerca de
+
+Kinora, un plugin para ver tus series y películas favoritas, aún en beta, experimental. Usa servidores de JuanResolve. Kinora será siempre gratis, los servidores son mantenidos por JuandreXter, sin planes de cobrar por este servicio.
+
 ## Créditos
 
 Los datos de títulos vienen de TMDB a través de Kinora. Este producto no está avalado ni certificado por TMDB. Creado por JuanDEVYT.

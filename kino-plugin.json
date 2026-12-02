@@ -42,6 +42,12 @@
   },
   "settings": [
     {
+      "key": "serverStatus",
+      "type": "status",
+      "label": "Servidor activo",
+      "labelEn": "Active server"
+    },
+    {
       "key": "proxyUrl",
       "type": "url",
       "label": "Servidor HLS",
@@ -108,6 +114,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "60014953df0f76fee57c848eb13071e41c45b16722120e121ef2ce97d63f09a402499c7a97c52c281c19399b878cc2e72646ac1ff708c7a4a1a0fa975d92ae0c"
+    "value": "85e04defd6cc4d1ab84140e5a81d4c0cad097e1b61a9ecaf001cae2aad179d7ca064c5816e593f4ef3c770f17fa23cb6f75bd018349814293bed504297431509"
   }
 }

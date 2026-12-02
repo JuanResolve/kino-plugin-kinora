@@ -722,6 +722,15 @@ function heroNode(item) {
   };
 }
 
+export async function settingsStatus() {
+  const server = await activeServer();
+  return {
+    serverStatus: server
+      ? "👌 - Usando servidor " + server + " de JuanResolver"
+      : "Servidor no disponible"
+  };
+}
+
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
   if (!credential()) return activationScreen(s);

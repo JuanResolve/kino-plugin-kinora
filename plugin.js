@@ -885,6 +885,10 @@ export async function screen(ctx) {
   let active = "inicio";
   for (let i = 0; i < TABS.length; i += 1) if (TABS[i].value === s.tab) active = s.tab;
 
+  if (s.view === "menu") {
+    return menuView(active);
+  }
+
   const body = [];
   const server = s.server ? String(s.server) : "";
   if (server) {
@@ -951,38 +955,99 @@ export async function screen(ctx) {
   });
   body.push(overflowMenu());
 
-  const appBar = {
-    type: "AppBar", key: "kinora_appbar", mergeWithKinoBar: true,
-    dense: true, divider: false, leading: {
-      type: "IconButton", key: "kinora_close", icon: "close",
-      labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true }
-    },
-    title: tv ? { type: "Row", key: "kinora_title_row", gap: 16, children: [logoNode(), tabBar(active)] } : { type: "Row", key: "kinora_pill", gap: 4, crossAxisAlignment: "center", padding: { top: 0, bottom: 0, start: 12, end: 8 }, h: 40, radius: "full", background: "surface", onTap: "open_overflow", children: [logoNode(), { type: "Icon", key: "kinora_pill_chevron", name: "expand_more" }] },
-    actions: [
-      {
-        type: "IconButton", key: "kinora_search_btn", icon: "search",
-        labelText: "Buscar", labelTextEn: "Search",
-        onPressed: { ui: [{ focus: "kinora_q" }] }
-      },
-      {
-        type: "IconButton", key: "kinora_more", icon: "more_vert",
-        labelText: "Más opciones", labelTextEn: "More options",
-        onPressed: { ui: [{ open: "kinora_overflow" }] }
-      }
-    ]
+  const top = 56;
+  const pill = {
+    type: "Row", key: "kinora_pill", gap: 6, crossAxisAlignment: "center",
+    padding: { top: 0, bottom: 0, start: 14, end: 10 }, h: 44, radius: "full",
+    background: "surface", onTap: "nav.menu",
+    children: [logoNode(), { type: "Icon", key: "kinora_pill_chevron", name: "expand_more" }]
   };
+  const searchHolder = {
+    type: "Stack", key: "kinora_search_holder", w: 44, h: 44, radius: "full",
+    background: "surface",
+    children: [{ type: "IconButton", key: "kinora_search_btn2", icon: "search",
+      labelText: "Buscar", labelTextEn: "Search",
+      onPressed: { ui: [{ focus: "kinora_q" }] } }]
+  };
+  const refreshHolder = {
+    type: "Stack", key: "kinora_refresh_holder", w: 44, h: 44, radius: "full",
+    background: "surface",
+    children: [{ type: "IconButton", key: "kinora_refresh_btn2", icon: "refresh",
+      labelText: "Recargar", labelTextEn: "Reload", onPressed: "refresh" }]
+  };
+
+  if (tv) {
+    const appBar = {
+      type: "AppBar", key: "kinora_appbar", mergeWithKinoBar: true,
+      dense: true, divider: false, leading: {
+        type: "IconButton", key: "kinora_close", icon: "close",
+        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true }
+      },
+      title: { type: "Row", key: "kinora_title_row", gap: 16, children: [logoNode(), tabBar(active)] },
+      actions: [
+        { type: "IconButton", key: "kinora_search_btn", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: { ui: [{ focus: "kinora_q" }] } },
+        { type: "IconButton", key: "kinora_more", icon: "more_vert", labelText: "Más opciones", labelTextEn: "More options", onPressed: { ui: [{ open: "kinora_overflow" }] } }
+      ]
+    };
+    return {
+      type: "Scaffold", key: "kinora_screen", appBar: appBar,
+      body: {
+        type: "Column", key: "kinora_page", children: [
+          { type: "SingleChildScrollView", key: "kinora_scroll", flex: 1, children: [{ type: "Column", key: "kinora_content", padding: { compact: 12, expanded: 24 }, gap: 14, children: body }] }
+        ]
+      }
+    };
+  }
 
   return {
     type: "Scaffold", key: "kinora_screen",
-    appBar: appBar,
     body: {
-      type: "Column", key: "kinora_page",
+      type: "Stack", key: "kinora_cine",
       children: [
-        ...(tv ? [] : [{ type: "Column", key: "kinora_tabs_row", padding: { compact: 8, expanded: 24 }, children: [tabBar(active)] }]),
         {
-          type: "SingleChildScrollView", key: "kinora_scroll", flex: 1,
-          children: [{ type: "Column", key: "kinora_content", padding: { compact: 12, expanded: 24 }, gap: 14, children: body }]
-        }
+          type: "Column", key: "kinora_page", children: [
+            { type: "Spacer", key: "kinora_top_spacer", h: top + 44 + 12 },
+            { type: "SingleChildScrollView", key: "kinora_scroll", flex: 1, children: [{ type: "Column", key: "kinora_content", padding: { compact: 16, expanded: 32 }, gap: 16, children: body }] }
+          ]
+        },
+        { ...pill, positioned: { top: top, left: 12 } },
+        { ...refreshHolder, positioned: { top: top, right: 12 + 44 + 8 } },
+        { ...searchHolder, positioned: { top: top, right: 12 } }
+      ]
+    }
+  };
+}
+
+function menuView(active) {
+  const items = [];
+  for (let i = 0; i < TABS.length; i += 1) {
+    const t = TABS[i];
+    const isSel = t.value === active;
+    items.push({
+      type: "Row", key: "kinora_menu_" + t.value, gap: 12, crossAxisAlignment: "center",
+      padding: { top: 14, bottom: 14, start: 16, end: 16 }, radius: 12,
+      background: isSel ? "primary" : "surface",
+      onTap: "nav." + t.value,
+      children: [
+        { type: "Icon", key: "kinora_menu_icon_" + t.value, name: t.value === "inicio" ? "home" : t.value === "peliculas" ? "movie" : t.value === "series" ? "tv" : "live_tv" },
+        { type: "Text", key: "kinora_menu_label_" + t.value, text: t.label, textEn: t.labelEn, style: "body" }
+      ]
+    });
+  }
+  items.push({ type: "Divider", key: "kinora_menu_div" });
+  items.push({ type: "Row", key: "kinora_menu_search", gap: 12, crossAxisAlignment: "center", padding: { top: 14, bottom: 14, start: 16, end: 16 }, radius: 12, background: "surface", onTap: "open_search", children: [ { type: "Icon", key: "kinora_menu_si", name: "search" }, { type: "Text", key: "kinora_menu_sl", text: "Buscar", textEn: "Search", style: "body" } ] });
+  items.push({ type: "Row", key: "kinora_menu_refresh", gap: 12, crossAxisAlignment: "center", padding: { top: 14, bottom: 14, start: 16, end: 16 }, radius: 12, background: "surface", onTap: "refresh", children: [ { type: "Icon", key: "kinora_menu_ri", name: "refresh" }, { type: "Text", key: "kinora_menu_rl", text: "Recargar", textEn: "Reload", style: "body" } ] });
+
+  return {
+    type: "Scaffold", key: "kinora_menu_screen",
+    appBar: {
+      type: "AppBar", key: "kinora_menu_appbar", mergeWithKinoBar: true, dense: true, divider: false,
+      leading: { type: "IconButton", key: "kinora_menu_back", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", onPressed: "nav.home" },
+      title: { type: "Text", key: "kinora_menu_title", text: "Menú", textEn: "Menu", style: "h5" }
+    },
+    body: {
+      type: "Column", key: "kinora_menu_body", children: [
+        { type: "SingleChildScrollView", key: "kinora_menu_scroll", flex: 1, children: [{ type: "Column", key: "kinora_menu_list", padding: { compact: 12, expanded: 24 }, gap: 8, children: items }] }
       ]
     }
   };
@@ -1051,7 +1116,7 @@ export async function screenEvent(ev) {
     }
     return {
       state: {
-        tab: tab, rows: compactRows(loaded.rows || []),
+        view: "home", tab: tab, rows: compactRows(loaded.rows || []),
         hero: loaded.hero ? compact(loaded.hero) : s.hero || null,
         heroLangs: loaded.hero ? await heroLangs(loaded.hero) : (s.heroLangs || []),
         server: (await activeServer()) || s.server || "",
@@ -1070,7 +1135,7 @@ export async function screenEvent(ev) {
     }
     return {
       state: {
-        tab: tab, rows: compactRows(loaded.rows || []),
+        view: "home", tab: tab, rows: compactRows(loaded.rows || []),
         hero: loaded.hero ? compact(loaded.hero) : null,
         heroLangs: loaded.hero ? await heroLangs(loaded.hero) : [],
         server: s.server || (await activeServer()),
@@ -1110,6 +1175,31 @@ export async function screenEvent(ev) {
     } catch (e) {
       return { state: { query: q, searchItems: [] }, toast: "No se pudo buscar en Kinora" };
     }
+  }
+
+  if (name === "nav.menu") {
+    return { state: { view: "menu" } };
+  }
+
+  const navMatch = /^nav\.(.+)$/.exec(name);
+  if (navMatch) {
+    const target = navMatch[1];
+    if (target === "home") {
+      return { state: { view: "home", tab: "inicio" } };
+    }
+    const tab = TABS.some((t) => t.value === target) ? target : "inicio";
+    let loaded;
+    try { loaded = await loadTab(tab); }
+    catch (e) { loaded = { rows: s.rows || [] }; }
+    return {
+      state: {
+        view: "home", tab: tab, rows: compactRows(loaded.rows || []),
+        hero: loaded.hero ? compact(loaded.hero) : null,
+        heroLangs: loaded.hero ? await heroLangs(loaded.hero) : [],
+        server: s.server || (await activeServer()),
+        query: "", searchItems: []
+      }
+    };
   }
 
   if (name === "open_overflow") {

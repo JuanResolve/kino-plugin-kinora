@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.6.4";
+const VERSION = "4.6.5";
 const CREDENTIAL_KEY = "credential";
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAACACAYAAACV4htIAAADDUlEQVR42u3dsQ2AMBAEwXvjyAVQA/1XSAMEBMjC1kwJDlf3UOO8AgAAAOyteQIAAAAQAAAAAIAN9CTlGQAAACAWAAAAAIAAAAAAAMQJAAAAACAAAAAAAAIAAAAAEN8AAAAAAPJmASACAAAAgBMAAAAAQAAAAAAABAAAAADANwAAAAAACwAAAADAAgAAAACwAAAAAAAsAAAAAEAAAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAJ4CwOEZAAAAwAIAAAAAEAAAAAAAJwAAAACABQAAAABgAQAAAAAIAAAAAIATAAAAAMACAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAAQAAAAAQAAAAAAAAQAAAAAQAAAAAAABAAAAAPhtAOieAQAAACwAAAAAAAEAAAAAEAAAAAAA3wAAAAAALAAAAAAAAQAAAABwAgAAAABYAAAAAIAAAAAAADgBAAAAACwAAAAAAAEAAAAAcAIAAAAAWAAAAAAAAgAAAADgBAAAAAAsAAAAAAABAAAAAHACAAAAAFgAAAAAAAIAAAAAIAAAAAAAvgEAAAAAWAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAAIAAAAAAAAIAAAAAIAAAAAAASwWA5hkAAADAAgAAAAAQAAAAAAAnAAAAAIAFAAAAAGABAAAAAFgAAAAAABYAAAAAgAAAAAAATgAAAAAACwAAAABAAAAAAAAEAAAAAEAAAAAAAD4PAOUZAAAAwAIAAAAAEAAAAAAAAQAAAADwDQAAAABAAAAAAACcAAAAAAAWAAAAAIAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAAz+QUgAAAAxAIAAAAAiAUAAAAAEAsAAAAAIBYAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAACAAAAAAAAs6QYVOgMZXSlHBQAAAABJRU5ErkJggg==";
 const RANK_ART = [
@@ -459,6 +459,11 @@ const HLS_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 };
 
+// Una direccion ya comprobada se reutiliza unos minutos: Kinora rechaza
+// peticiones repetidas del mismo titulo.
+const streamCache = new Map();
+const STREAM_CACHE_MS = 8 * 60 * 1000;
+
 async function bestQuality(url, cookie, timeoutMs) {
   try {
     const headers = Object.assign({}, HLS_HEADERS);
@@ -498,16 +503,17 @@ async function probeMedia(url, mime, timeoutMs) {
 }
 
 // Primera direccion que responde; si la primera esta bloqueada, prueba la siguiente.
-async function pickStream(streams, cookie) {
+async function pickStream(streams, cookie, budgetMs) {
   for (let i = 0; i < streams.length; i += 1) {
     const entry = streams[i] || {};
     const raw = entry.proxy_url || entry.url || "";
     if (!raw) continue;
     const url = raw.charAt(0) === "/" ? BASE + raw : raw;
     const mime = entry.type === "mp4" ? MP4 : HLS;
+    const timeoutMs = Math.max(1500, Math.min(3500, budgetMs || 3500));
     const probe = mime === HLS
-      ? await bestQuality(url, url.indexOf(BASE + "/") === 0 ? cookie : null, 7000)
-      : await probeMedia(url, MP4, 7000);
+      ? await bestQuality(url, url.indexOf(BASE + "/") === 0 ? cookie : null, timeoutMs)
+      : await probeMedia(url, MP4, timeoutMs);
     if (probe.ok) return { url: url, mime: mime, quality: probe.quality };
   }
   return null;
@@ -525,6 +531,15 @@ export async function resolve(ref, options) {
   const lm = /lang=([^&|]+)/.exec(opts);
   if (lm) forcedLang = decodeURIComponent(lm[1]);
 
+  const BUDGET_MS = 14000;
+  const left = () => BUDGET_MS - (Date.now() - started);
+  if (!(options && options.retry)) {
+    const cached = streamCache.get(base);
+    if (cached && Date.now() - cached.at < STREAM_CACHE_MS) {
+      note("stream cache hit " + base);
+      return cached.stream;
+    }
+  }
   const parts = base.split(":");
   let data;
   let params = null;
@@ -548,7 +563,7 @@ export async function resolve(ref, options) {
     let refreshed = false;
     for (let i = 0; i < queue.length; i += 1) {
       const lang = queue[i];
-      if (i > 0 && Date.now() - started > 12000) {
+      if (i > 0 && left() < 4000) {
         note("stream lang deadline preferred=" + preferred + " tried=" + i);
         break;
       }
@@ -566,7 +581,7 @@ export async function resolve(ref, options) {
         note("stream request failed lang=" + lang + " error=" + failure);
         // Solo la sesión de media merece renovarse: un timeout o un 5xx no se
         // arregla probando los seis idiomas (y agota el tiempo de Kino).
-        if (!refreshed && failure === "auth") {
+        if (!refreshed && failure === "auth" && left() > 6000) {
           refreshed = true;
           await mediaBootstrap(true);
           try {
@@ -578,7 +593,7 @@ export async function resolve(ref, options) {
       }
       if (!attempt) break;
       if (attempt.ok && attempt.streams && attempt.streams.length) {
-        const pick = await pickStream(attempt.streams, cookieBefore || mediaCookie());
+        const pick = await pickStream(attempt.streams, cookieBefore || mediaCookie(), left() - 1000);
         if (pick) {
           data = attempt;
           chosen = pick;
@@ -609,7 +624,7 @@ export async function resolve(ref, options) {
     }
   }
   if ((!data || !data.ok || !data.streams || !data.streams.length) && params &&
-      Date.now() - started < 12000) {
+      left() > 4000) {
     try {
       const again = Object.assign({}, params, { nocache: "1" });
       const second = await api("/api/stream", again);
@@ -619,11 +634,11 @@ export async function resolve(ref, options) {
     }
   }
   if (!chosen && data && data.streams && data.streams.length) {
-    chosen = await pickStream(data.streams, cookieBefore || mediaCookie());
+    chosen = await pickStream(data.streams, cookieBefore || mediaCookie(), left() - 1000);
   }
 
   // Respaldo con el servidor cuando la sesion local no responde.
-  if (!chosen && params && Date.now() - started < 20000) {
+  if (!chosen && params && left() > 2500) {
     const server = proxyBase();
     const key = credential();
     if (server && key) {
@@ -636,15 +651,16 @@ export async function resolve(ref, options) {
       try {
         const r = await kino.fetch(server + "/stream?" + qp.toString() +
           "&t=" + encodeURIComponent(key), {
-          headers: { Accept: "application/json" }, timeoutMs: 12000
+          headers: { Accept: "application/json" },
+          timeoutMs: Math.max(1500, Math.min(7000, left() - 500))
         });
         if (r.ok) {
           const d = await r.json();
           if (d && d.ok && d.url) {
             const kind = /\.mp4(\?|$)/i.test(d.url) ? MP4 : HLS;
             const pick = kind === MP4
-              ? await probeMedia(d.url, MP4, 8000)
-              : await bestQuality(d.url, null, 8000);
+              ? await probeMedia(d.url, MP4, Math.max(1500, Math.min(3500, left() - 500)))
+              : await bestQuality(d.url, null, Math.max(1500, Math.min(3500, left() - 500)));
             if (pick.ok) {
               chosen = { url: d.url, mime: kind, quality: pick.quality };
               data = { ok: true, lang: d.lang, available_langs: d.available_langs || [] };
@@ -697,6 +713,7 @@ export async function resolve(ref, options) {
     stream.signing = "request";
     stream.signContext = JSON.stringify({ c: hostCookie });
   }
+  if (!isLive) streamCache.set(base, { at: Date.now(), stream: stream });
   note("stream mode=" + (chosen.viaServer ? "server" : (hostCookie ? "signed" : "direct")) +
     " host=" + (function () { try { return new URL(url).host; } catch (e) { return "?"; } })() +
     " dubs=" + ((stream.alternatives || []).length) +

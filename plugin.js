@@ -6,7 +6,7 @@
 const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
-const VERSION = "4.6.2";
+const VERSION = "4.6.3";
 const CREDENTIAL_KEY = "credential";
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAACACAYAAACV4htIAAADDUlEQVR42u3dsQ2AMBAEwXvjyAVQA/1XSAMEBMjC1kwJDlf3UOO8AgAAAOyteQIAAAAQAAAAAIAN9CTlGQAAACAWAAAAAIAAAAAAAMQJAAAAACAAAAAAAAIAAAAAEN8AAAAAAPJmASACAAAAgBMAAAAAQAAAAAAABAAAAADANwAAAAAACwAAAADAAgAAAACwAAAAAAAsAAAAAEAAAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAJ4CwOEZAAAAwAIAAAAAEAAAAAAAJwAAAACABQAAAABgAQAAAAAIAAAAAIATAAAAAMACAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAAQAAAAAQAAAAAAAAQAAAAAQAAAAAAABAAAAAPhtAOieAQAAACwAAAAAAAEAAAAAEAAAAAAA3wAAAAAALAAAAAAAAQAAAABwAgAAAABYAAAAAIAAAAAAADgBAAAAACwAAAAAAAEAAAAAcAIAAAAAWAAAAAAAAgAAAADgBAAAAAAsAAAAAAABAAAAAHACAAAAAFgAAAAAAAIAAAAAIAAAAAAAvgEAAAAAWAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAAIAAAAAAAAIAAAAAIAAAAAAASwWA5hkAAADAAgAAAAAQAAAAAAAnAAAAAIAFAAAAAGABAAAAAFgAAAAAABYAAAAAgAAAAAAATgAAAAAACwAAAABAAAAAAAAEAAAAAEAAAAAAAD4PAOUZAAAAwAIAAAAAEAAAAAAAAQAAAADwDQAAAABAAAAAAACcAAAAAAAWAAAAAIAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAAz+QUgAAAAxAIAAAAAiAUAAAAAEAsAAAAAIBYAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAACAAAAAAAAs6QYVOgMZXSlHBQAAAABJRU5ErkJggg==";
 const RANK_ART = [
@@ -310,6 +310,28 @@ function sha256Hex(text) {
   }
 }
 
+// La sesion de media se prepara visitando la portada antes del bootstrap.
+async function mediaVisit() {
+  try {
+    await kino.fetch(BASE + "/", {
+      timeoutMs: 8000,
+      headers: {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
+        "Referer": BASE + "/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1"
+      }
+    });
+  } catch (e) {
+    note("visit error " + (e && e.code ? e.code : "unknown"));
+  }
+}
+
 // Prepara la sesión de media que exige Kinora antes de pedir el stream.
 async function mediaBootstrap(force) {
   if (force) {
@@ -317,6 +339,7 @@ async function mediaBootstrap(force) {
     mediaChallengeAt = 0;
   }
   if (mediaChallengeHeader && Date.now() - mediaChallengeAt < MEDIA_CHALLENGE_MS) return;
+  await mediaVisit();
   try {
     const r = await kino.fetch(BASE + "/api/session/bootstrap", {
       method: "POST",
@@ -333,6 +356,10 @@ async function mediaBootstrap(force) {
     });
     let data = null;
     try { data = await r.json(); } catch (e) { data = null; }
+    if (data && data.turnstile) {
+      // Verificación de Cloudflare: solo se resuelve en un navegador real.
+      note("bootstrap turnstile required");
+    }
     if (data && data.challenge) {
       const h = sha256Hex(data.challenge);
       if (h) {
@@ -343,7 +370,8 @@ async function mediaBootstrap(force) {
     } else {
       // Sin challenge no hay sesión válida: no se arrastra uno viejo.
       mediaChallengeHeader = null;
-      note("bootstrap no challenge, status=" + r.status);
+      note("bootstrap no challenge, status=" + r.status +
+        (data && data.error ? " error=" + data.error : ""));
     }
   } catch (e) {
     note("bootstrap error " + (e && e.code ? e.code : "unknown"));
@@ -549,22 +577,52 @@ export async function resolve(ref, options) {
       note("stream retry failed error=" + (e && e.code ? e.code : "unknown"));
     }
   }
+  // Respaldo con el servidor cuando la sesion local no responde.
+  let workerOnlyUrl = "";
+  if ((!data || !data.ok || !data.streams || !data.streams.length) && params) {
+    const fallbackWorker = proxyBase();
+    const fallbackToken = credential();
+    if (fallbackWorker && fallbackToken) {
+      const qp = new URLSearchParams();
+      qp.set("id", params.id);
+      qp.set("media", params.media);
+      qp.set("lang", params.lang);
+      if (params.season) qp.set("season", params.season);
+      if (params.episode) qp.set("episode", params.episode);
+      try {
+        const r = await kino.fetch(fallbackWorker + "/stream?" + qp.toString() +
+          "&t=" + encodeURIComponent(fallbackToken), {
+          headers: { Accept: "application/json" }, timeoutMs: 12000
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.ok && d.url) {
+            workerOnlyUrl = d.url;
+            data = { ok: true, lang: d.lang, available_langs: d.available_langs || [] };
+            note("stream via worker fallback lang=" + (d.lang || "-"));
+          }
+        }
+      } catch (e) {
+        note("worker stream error " + (e && e.code ? e.code : "unknown"));
+      }
+    }
+  }
   if (!data || !data.ok || !data.streams || !data.streams.length) {
     throw kino.error("not_found", "Kinora no tiene video disponible para este título");
   }
-  const proxy = data.streams[0].proxy_url;
+  // La direccion puede venir directa o como proxy relativo.
+  const first = (data.streams && data.streams[0]) || {};
+  const proxy = workerOnlyUrl || first.proxy_url || first.url || "";
   if (!proxy) throw kino.error("not_found", "Kinora no entregó una dirección de video");
+  const absolute = /^https?:\/\//i.test(proxy);
   const worker = proxyBase();
   const token = credential();
-  if (worker && !token) {
-    throw kino.error("auth_required", "Activa Kinora desde la pantalla del plugin para reproducir");
-  }
   const direct = proxy.charAt(0) === "/" ? BASE + proxy : proxy;
   const cookie = cookieBefore || mediaCookie();
   note("resolve ref=" + base + " worker=" + (worker ? "yes" : "no") +
     " cookie=" + (cookie ? "yes" : "no") + " api_ms=" + (Date.now() - started));
   let workerUrl = "";
-  if (worker && token) {
+  if (worker && token && !absolute) {
     if (isLive || !params) {
       const q = proxy.indexOf("?");
       workerUrl = worker + "/hls?" + (q >= 0 ? proxy.slice(q + 1) : "") +
@@ -586,7 +644,11 @@ export async function resolve(ref, options) {
   // ve la IP del servidor. El proxy queda como respaldo.
   let url = direct;
   let usingWorker = false;
-  let probe = await bestQuality(direct, cookie, 8000);
+  const directCookie = direct.indexOf(BASE + "/") === 0 ? cookie : null;
+  let probe = await bestQuality(direct, directCookie, 8000);
+  if (!probe.ok && !workerUrl && worker && !token && !absolute) {
+    throw kino.error("auth_required", "Activa Kinora desde la pantalla del plugin para reproducir");
+  }
   if (!probe.ok && workerUrl) {
     note("direct unavailable, trying proxy");
     const viaWorker = await bestQuality(workerUrl, cookie, 12000);
@@ -604,7 +666,7 @@ export async function resolve(ref, options) {
     expiresInSeconds: 7200,
     label: (info.flag + " " + info.name + (quality ? " · " + quality : "")).slice(0, 48)
   };
-  if (cookie && !usingWorker) stream.headers = { Cookie: cookie };
+  if (directCookie && !usingWorker) stream.headers = { Cookie: directCookie };
 
   if (!isLive && !plain && data.available_langs && data.available_langs.length > 1) {
     const alternatives = [];
@@ -622,11 +684,11 @@ export async function resolve(ref, options) {
   }
 
   // Sin proxy, la firma por petición mantiene la cookie en el reproductor.
-  if (cookie && !usingWorker) {
+  if (directCookie && !usingWorker) {
     stream.signing = "request";
-    stream.signContext = JSON.stringify({ c: cookie });
+    stream.signContext = JSON.stringify({ c: directCookie });
   }
-  note("stream mode=" + (usingWorker ? "worker" : (cookie ? "signed" : "direct")) +
+  note("stream mode=" + (usingWorker ? "worker" : (directCookie ? "signed" : "direct")) +
     " host=" + (function () { try { return new URL(url).host; } catch (e) { return "?"; } })() +
     " dubs=" + ((stream.alternatives || []).length) +
     " signing=" + (stream.signing ? "yes" : "no") +

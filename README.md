@@ -14,7 +14,7 @@ JuanDEVYT/kino-plugin-kinora
 
 Requiere Kino 0.9.81 o superior (`apiVersion 19`).
 
-La primera vez, abre la pantalla del plugin y pulsa **Autenticar y activar**.
+La primera vez, abre la pantalla del plugin y pulsa **Activar**: toma tu token de la bóveda, se autentica y descarga el catálogo (verás el porcentaje).
 
 ## Qué incluye
 
@@ -23,6 +23,7 @@ La primera vez, abre la pantalla del plugin y pulsa **Autenticar y activar**.
 - Si un título no está en el idioma elegido, se prueba el siguiente de la lista.
 - TV en vivo, subtítulos en línea y descargas.
 - Pantalla propia con logo, pestañas y menú de opciones.
+- Reproducción con Kino Resolver sobre el catálogo de JuanResolve; si una copia no responde, sigue el camino habitual de Kinora.
 
 ## Acerca de
 

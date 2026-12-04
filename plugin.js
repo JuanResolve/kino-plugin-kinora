@@ -7,8 +7,14 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.6.7";
+const VERSION = "4.7.0";
 const CREDENTIAL_KEY = "credential";
+const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
+const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
+const JR_TOKEN = "jr.token";
+const JR_META = "jr.meta";
+const JR_INDEX = "jr.index";
+const JR_PART = "jr.part.";
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAACACAYAAACV4htIAAADDUlEQVR42u3dsQ2AMBAEwXvjyAVQA/1XSAMEBMjC1kwJDlf3UOO8AgAAAOyteQIAAAAQAAAAAIAN9CTlGQAAACAWAAAAAIAAAAAAAMQJAAAAACAAAAAAAAIAAAAAEN8AAAAAAPJmASACAAAAgBMAAAAAQAAAAAAABAAAAADANwAAAAAACwAAAADAAgAAAACwAAAAAAAsAAAAAEAAAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAJ4CwOEZAAAAwAIAAAAAEAAAAAAAJwAAAACABQAAAABgAQAAAAAIAAAAAIATAAAAAMACAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAAQAAAAAQAAAAAAAAQAAAAAQAAAAAAABAAAAAPhtAOieAQAAACwAAAAAAAEAAAAAEAAAAAAA3wAAAAAALAAAAAAAAQAAAABwAgAAAABYAAAAAIAAAAAAADgBAAAAACwAAAAAAAEAAAAAcAIAAAAAWAAAAAAAAgAAAADgBAAAAAAsAAAAAAABAAAAAHACAAAAAFgAAAAAAAIAAAAAIAAAAAAAvgEAAAAAWAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAAIAAAAAAAAIAAAAAIAAAAAAASwWA5hkAAADAAgAAAAAQAAAAAAAnAAAAAIAFAAAAAGABAAAAAFgAAAAAABYAAAAAgAAAAAAATgAAAAAACwAAAABAAAAAAAAEAAAAAEAAAAAAAD4PAOUZAAAAwAIAAAAAEAAAAAAAAQAAAADwDQAAAABAAAAAAACcAAAAAAAWAAAAAIAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAAz+QUgAAAAxAIAAAAAiAUAAAAAEAsAAAAAIBYAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAACAAAAAAAAs6QYVOgMZXSlHBQAAAABJRU5ErkJggg==";
 const RANK_ART = [
   { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEUAAACgCAMAAABt2lEqAAAAYFBMVEUff/+Irf9/f/9ggr1/v/+Isv+ZzP8JFSgAAACHs/4ABBGCrvmSwv9BW4iFsf9/qv9jhcI7VH1YeLGFsf+Fsf+Fsf+GtP8zSnA9V4IAAP9tktBmmf////8A//+Frv+GtP+ZO3AMAAAAIHRSTlMDJwL5BFoF6wD+6P7/88oG+fL3sDSJePLzAfoFAQFYG4RG19sAAAERSURBVHja7drNboJAFIbhsbb1DIxYfgYVsd7/XUoaiFqGlDOwafK+e56csJrFZ0SkKm18ZdUJRi7eLqu+iDnXbqHi6rOp7PI2pv8naVz9vzHDWXH1X/8oqS2Op1zf6VjY9KG4PIkrd8/KPtnFlOxRUFBQUFBQ/okSfDMoFWubYtyM+34p47eUdY1C8VPvOvulUKbfmBpF6lUU+VhDaeXmy+ylmFuurbx0kCxCkav5PDwXp8gqt6CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCsrGwVK71ppflzRfhYDIaUcvaicVgvjpV38bPXlcOScqy0ssl0q84qoMibfGsXpgGlm8BqGN+tXSXczWeK5e0dFYZqUkmzGdEAAAAASUVORK5CYII=", w: 69 },
@@ -388,6 +394,134 @@ function credential() {
   }
 }
 
+// ---- JuanResolve ----
+
+function jrBase() {
+  let value = null;
+  try { value = typeof kino.config.get === "function" ? kino.config.get("jrUrl") : null; } catch (e) { value = null; }
+  const url = typeof value === "string" && value.indexOf("https://") === 0 ? value : JR_DEFAULT;
+  return url.replace(/\/+$/, "");
+}
+
+function jrToken() {
+  try {
+    const value = kino.storage.get(JR_TOKEN);
+    return typeof value === "string" && value ? value : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// El token lo publica el autor en la bóveda; el plugin lo lee de ahí, no del usuario.
+async function jrVaultToken() {
+  if (typeof kino.vault !== "object" || !kino.vault) throw { code: "no_vault" };
+  const secret = await kino.vault.get();
+  const raw = secret && (secret.jrToken || secret.juanresolve || secret.token);
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+function jrMeta() {
+  try {
+    const value = kino.storage.get(JR_META);
+    return value ? JSON.parse(value) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function jrSaveMeta(meta) {
+  try { kino.storage.set(JR_META, JSON.stringify(meta)); } catch (e) { /* sin espacio */ }
+}
+
+function jrReady() {
+  const meta = jrMeta();
+  return !!(meta && meta.version && meta.done >= meta.parts);
+}
+
+async function jrApi(path, options) {
+  const opts = options || {};
+  const headers = { Accept: "application/json" };
+  if (opts.token) headers.Authorization = "Bearer " + opts.token;
+  const init = { method: opts.method || "GET", headers: headers, timeoutMs: opts.timeoutMs || 8000 };
+  if (opts.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = { json: opts.body };
+  }
+  const r = await kino.fetch(jrBase() + path, init);
+  if (!r.ok) {
+    let code = "http_" + r.status;
+    try {
+      const d = await r.json();
+      if (d && d.code) code = d.code;
+    } catch (e) { /* sin cuerpo */ }
+    throw Object.assign(new Error(code), { code: code });
+  }
+  return await r.json();
+}
+
+function jrFlags(lang) {
+  const code = String(lang || "");
+  const first = /^es-MX/i.test(code) ? "L" : /^es-ES/i.test(code) ? "E" : "E";
+  return [first, "L", "E", "S"];
+}
+
+// Copia del título en el catálogo; null si no hay o no responde.
+async function jrStream(media, id, season, episode, lang, leftMs) {
+  try {
+    if (typeof kino.plugins !== "object" || !kino.plugins) return null;
+    if (!jrReady()) return null;
+    let index = null;
+    try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) { return null; }
+    if (!index) return null;
+    const part = index[String(id)];
+    if (part === undefined) return null;
+    let doc = null;
+    try { doc = JSON.parse(kino.storage.get(JR_PART + part) || "null"); } catch (e) { return null; }
+    const list = doc && doc.titles ? doc.titles[String(id)] : null;
+    if (!list || !list.length) return null;
+
+    const order = jrFlags(lang);
+    const picks = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      if (!entry || !entry[0]) continue;
+      if (media === "tv") {
+        if (entry[3] == null || entry[4] == null) continue;
+        if (String(entry[3]) !== String(season) || String(entry[4]) !== String(episode)) continue;
+      } else if (entry[3] != null) continue;
+      let rank = order.indexOf(String(entry[1] || ""));
+      if (rank < 0) rank = order.length;
+      picks.push({ url: entry[0], rank: rank, kbps: Number(entry[2]) || 0 });
+    }
+    if (!picks.length) return null;
+    picks.sort(function (a, b) { return a.rank - b.rank || b.kbps - a.kbps; });
+
+    const limit = Math.min(3, picks.length);
+    for (let i = 0; i < limit; i += 1) {
+      if (leftMs() < 2500) break;
+      try {
+        const out = await kino.plugins.call("resolver", "resolve", { url: picks[i].url });
+        const url = out && typeof out === "object"
+          ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
+          : "";
+        if (!url) continue;
+        const mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
+        const probe = mime === MP4
+          ? await probeMedia(url, MP4, 3500)
+          : await bestQuality(url, null, 3500);
+        if (!probe.ok) continue;
+        note("stream via jr");
+        return { url: url, mime: mime, quality: probe.quality || "" };
+      } catch (e) {
+        note("jr resolver error " + (e && e.code ? e.code : "unknown"));
+      }
+    }
+  } catch (e) {
+    note("jr error " + (e && e.code ? e.code : "unknown"));
+  }
+  return null;
+}
+
 // Un ajuste de tipo url autoriza ese servidor también para las streams.
 function proxyBase() {
   const value = typeof kino.config.get === "function" ? kino.config.get("proxyUrl") : null;
@@ -545,6 +679,21 @@ export async function resolve(ref, options) {
   let params = null;
   let isLive = false;
   let chosen = null;
+  if (parts[0] !== "live" && !plain) {
+    const viaJr = await jrStream(parts[0] === "tv" ? "tv" : "movie", parts[1], parts[2], parts[3], forcedLang, left);
+    if (viaJr) {
+      const jrInfo = langInfo(forcedLang || "es-MX");
+      const jrStreamOut = {
+        url: viaJr.url,
+        mime: viaJr.mime || HLS,
+        expiresInSeconds: 7200,
+        label: ("JuanResolve" + (viaJr.quality ? " · " + viaJr.quality : "")).slice(0, 48)
+      };
+      streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
+      note("stream mode=jr lang=" + jrInfo.name + " total_ms=" + (Date.now() - started));
+      return jrStreamOut;
+    }
+  }
   // La cookie debe leerse antes de pedir el stream.
   await mediaBootstrap();
   const cookieBefore = mediaCookie();
@@ -874,50 +1023,99 @@ async function heroLangs(hero) {
 
 function activationScreen(s) {
   const error = s && s.error;
+  const meta = jrMeta();
+  const phase = (s && s.jrPhase) || "";
+  const authing = phase === "auth";
+  const complete = phase === "complete";
+  const downloading = phase === "download" || (!phase && !!(meta && meta.version && meta.done < meta.parts));
+  const total = (meta && meta.totalBytes) || 0;
+  const done = (meta && meta.bytes) || 0;
+  const percent = complete ? 100 : downloading && total > 0 ? Math.max(0, Math.min(100, Math.floor((done / total) * 100))) : 0;
+  const authPercent = Math.max(0, Math.min(100, Number(s && s.jrAuth) || 0));
   const children = [
     {
-      type: "Text", key: "kinora_act_title", text: "Antes de todo...",
-      textEn: "Before anything...", style: "h1", textAlign: "center"
+      type: "Text", key: "jr_act_title", text: "JuanResolve",
+      textEn: "JuanResolve", style: "h1", textAlign: "center"
     },
     {
-      type: "Text", key: "kinora_act_lead",
-      text: "Para usar Kinora, autentica y activa el plugin con tu secreto de la vault.",
-      textEn: "To use Kinora, authenticate and activate the plugin with your vault secret.",
+      type: "Text", key: "jr_act_lead",
+      text: "Conecta Kino con JuanResolve para el catálogo y la reproducción.",
+      textEn: "Connect Kino to JuanResolve for the catalogue and playback.",
       textAlign: "center", color: "secondary"
-    },
-    {
-      type: "LinearProgressIndicator", key: "kinora_act_progress", hidden: true,
-      labelText: "Activando...", labelTextEn: "Activating..."
-    },
-    {
-      type: "ElevatedButton", key: "kinora_activate_btn",
-      labelText: "Autenticar y activar", labelTextEn: "Authenticate and activate",
-      onPressed: {
-        ui: [{ show: "kinora_act_progress" }, { hide: "kinora_activate_btn" }],
-        event: "activate"
-      }
     }
   ];
+  if (authing) {
+    children.push({
+      type: "LinearProgressIndicator", key: "jr_act_progress", value: authPercent / 100,
+      labelText: "Autenticando con JuanResolve…",
+      labelTextEn: "Authenticating with JuanResolve…"
+    });
+  } else if (downloading || complete) {
+    children.push({
+      type: "LinearProgressIndicator", key: "jr_act_progress", value: percent / 100,
+      labelText: "Descargando catálogo desde JuanResolve… " + percent + "%",
+      labelTextEn: "Downloading catalogue from JuanResolve… " + percent + "%"
+    });
+  } else {
+    children.push({
+      type: "Text", key: "jr_act_donate_note",
+      text: "Hostear y mantener todo funcionando cuesta tiempo y dinero, apoya al desarrollador con una donación.",
+      textEn: "Hosting and keeping everything running costs time and money; support the developer with a donation.",
+      textAlign: "center", color: "muted"
+    });
+    children.push({
+      type: "Button", variant: "secondary", key: "jr_act_donate", labelText: "Donar", labelTextEn: "Donate",
+      onPressed: { go: { url: { href: JR_DONATE } } }
+    });
+    children.push({
+      type: "ElevatedButton", key: "jr_act_start", labelText: "Activar", labelTextEn: "Activate",
+      onPressed: { event: "jr_activate" }
+    });
+  }
   if (error) {
     children.push({
-      type: "Text", key: "kinora_act_error", text: String(error),
+      type: "Text", key: "jr_act_error", text: String(error),
       color: "error", textAlign: "center"
     });
   }
-  return {
-    type: "Scaffold", key: "kinora_activation",
+  const root = {
+    type: "Scaffold", key: "jr_activation",
     appBar: {
-      type: "AppBar", key: "kinora_act_appbar", mergeWithKinoBar: true, dense: true,
+      type: "AppBar", key: "jr_act_appbar", mergeWithKinoBar: true, dense: true,
       leading: {
-        type: "IconButton", key: "kinora_act_close", icon: "close",
+        type: "IconButton", key: "jr_act_close", icon: "close",
         labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true }
       }
     },
     body: {
-      type: "Column", key: "kinora_act_body", padding: { compact: 24, expanded: 48 },
-      gap: 20, crossAxisAlignment: "center", children: children
+      type: "Column", key: "jr_act_body", padding: { compact: 24, expanded: 48 },
+      gap: 16, crossAxisAlignment: "center", children: children
     }
   };
+  if (authing) root.every = { ms: 1000, event: "jr_auth" };
+  else if (complete) root.every = { ms: 1000, event: "jr_finish" };
+  else if (downloading) root.every = { ms: 1500, event: "jr_tick" };
+  return root;
+}
+
+function finishJr() {
+  const meta = jrMeta();
+  if (meta) {
+    try {
+      const index = {};
+      for (let n = 0; n < meta.parts; n += 1) {
+        const doc = JSON.parse(kino.storage.get(JR_PART + n) || "null");
+        const titles = doc && doc.titles ? doc.titles : {};
+        for (const key in titles) {
+          if (Object.prototype.hasOwnProperty.call(titles, key)) index[key] = n;
+        }
+      }
+      kino.storage.set(JR_INDEX, JSON.stringify(index));
+      meta.indexed = true;
+      jrSaveMeta(meta);
+    } catch (e) { /* se reintenta en el siguiente tick */ }
+  }
+  return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
 }
 
 function logoNode() {
@@ -1151,7 +1349,7 @@ function subScreen(key, title, titleEn, nodes) {
 
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
-  if (!credential()) return activationScreen(s);
+  if (s.jrPhase || !jrToken() || !jrReady()) return activationScreen(s);
   const tv = !!ctx && ctx.device === "tv";
   let active = "inicio";
   for (let i = 0; i < TABS.length; i += 1) if (TABS[i].value === s.tab) active = s.tab;
@@ -1273,6 +1471,104 @@ export async function screenEvent(ev) {
   let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
   if (typeof value === "string" && value.charAt(0) === '"') {
     try { value = JSON.parse(value); } catch (e) { /* se deja como texto */ }
+  }
+
+  if (name === "jr_activate") {
+    try {
+      const token = await jrVaultToken();
+      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_token" };
+    } catch (e) {
+      note("jr activate " + (e && e.code ? e.code : "unknown"));
+      return { state: { error: "No encontramos tu token de JuanResolve en la bóveda.", jrPhase: null } };
+    }
+    return { state: { jrPhase: "auth", jrAuth: 0, jrSame: false, error: null } };
+  }
+
+  // Fase 1: barra de autenticación; el trabajo real se hace en el primer tick.
+  if (name === "jr_auth") {
+    const step = Number(s.jrAuth) || 0;
+    if (step === 0) {
+      try {
+        const token = await jrVaultToken();
+        if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "token_invalid" };
+        const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
+        if (!check || check.ok !== true) throw { code: "no_catalog" };
+        const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
+        const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
+        const version = String(manifest && manifest.version || "");
+        const prev = jrMeta();
+        const sameVersion = !!(prev && prev.version && String(prev.version) === version);
+        const same = !!(sameVersion && prev.done >= prev.parts);
+        kino.storage.set(JR_TOKEN, token);
+        // Misma versión: se conserva lo descargado (reanuda) o se salta a 100 %.
+        if (!sameVersion) {
+          for (let i = 0; i < 200; i += 1) {
+            try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
+          }
+          try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
+          jrSaveMeta({
+            version: version,
+            totalBytes: Number(manifest && manifest.totalBytes) || 0,
+            parts: parts.length,
+            done: 0,
+            bytes: 0,
+            hashes: parts.map(function (p) { return p.sha256; }),
+            sizes: parts.map(function (p) { return p.bytes; })
+          });
+        }
+        return { state: { jrPhase: "auth", jrAuth: 25, jrSame: same, error: null } };
+      } catch (e) {
+        const code = e && e.code ? e.code : "unknown";
+        note("jr activate " + code);
+        const message = code === "token_invalid" || code === "token_revoked"
+          ? "No pudimos validar tu token. Revísalo e inténtalo de nuevo."
+          : "JuanResolve no está disponible ahora mismo.";
+        return { state: { jrPhase: null, jrAuth: 0, error: message } };
+      }
+    }
+    const next = Math.min(100, step + 50);
+    if (next < 100) return { state: { jrAuth: next } };
+    return { state: { jrPhase: s.jrSame ? "complete" : "download", jrAuth: 100, jrSame: false } };
+  }
+
+  // Versión sin cambios: se muestra 100 % un instante y se entra al catálogo.
+  if (name === "jr_finish") {
+    return {
+      state: { jrPhase: null, jrAuth: 0, error: null },
+      toast: "Catálogo actualizado", toastEn: "Catalogue updated"
+    };
+  }
+
+  if (name === "jr_tick") {
+    const meta = jrMeta();
+    if (!meta || !meta.version) return { state: {} };
+    if (meta.done >= meta.parts) return finishJr();
+    const token = jrToken();
+    const deadline = Date.now() + 12000;
+    try {
+      while (Date.now() < deadline && meta.done < meta.parts) {
+        const n = meta.done;
+        const r = await kino.fetch(jrBase() + "/v1/catalog/part?n=" + n, {
+          headers: { Authorization: "Bearer " + token }, timeoutMs: 8000
+        });
+        if (!r.ok) throw { code: "http_" + r.status };
+        const body = r.base64();
+        const hash = kino.crypto.hash("sha256", body, { inputEncoding: "base64" });
+        if (String(meta.hashes[n] || "").toLowerCase() !== String(hash).toLowerCase()) {
+          throw { code: "bad_hash" };
+        }
+        const text = kino.crypto.gunzip(body, { inputEncoding: "base64" });
+        kino.storage.set(JR_PART + n, text);
+        meta.done = n + 1;
+        meta.bytes += Number(meta.sizes[n]) || 0;
+        jrSaveMeta(meta);
+      }
+    } catch (e) {
+      note("jr catalog " + (e && e.code ? e.code : "unknown"));
+      return { state: { error: "Descarga interrumpida" } };
+    }
+    if (meta.done >= meta.parts) return finishJr();
+    return { state: {} };
   }
 
   if (name === "activate") {

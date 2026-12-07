@@ -7,7 +7,7 @@
   "icon": "icon.png",
   "description": "Películas, series y anime con catalogación de JuanResolve y reproducción con Kino Resolver.",
   "author": "JuanDEVYT",
-  "homepage": "https://github.com/JuanDEVYT/kino-plugin-kinora",
+  "homepage": "https://github.com/JuanResolve/kino-plugin-kinora",
   "hosts": [
     "kinora.com.co",
     "juan-kinora.juandiscordrpc.workers.dev",

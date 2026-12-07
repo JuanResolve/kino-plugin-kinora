@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.0";
+const VERSION = "4.7.1";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -1479,7 +1479,7 @@ export async function screenEvent(ev) {
       if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_token" };
     } catch (e) {
       note("jr activate " + (e && e.code ? e.code : "unknown"));
-      return { state: { error: "No encontramos tu token de JuanResolve en la bóveda.", jrPhase: null } };
+      return { state: { error: "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos.", jrPhase: null } };
     }
     return { state: { jrPhase: "auth", jrAuth: 0, jrSame: false, error: null } };
   }
@@ -1521,8 +1521,8 @@ export async function screenEvent(ev) {
         const code = e && e.code ? e.code : "unknown";
         note("jr activate " + code);
         const message = code === "token_invalid" || code === "token_revoked"
-          ? "No pudimos validar tu token. Revísalo e inténtalo de nuevo."
-          : "JuanResolve no está disponible ahora mismo.";
+          ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos."
+          : "El servicio de Kinora no está disponible ahora mismo. Inténtalo más tarde.";
         return { state: { jrPhase: null, jrAuth: 0, error: message } };
       }
     }
@@ -1565,7 +1565,7 @@ export async function screenEvent(ev) {
       }
     } catch (e) {
       note("jr catalog " + (e && e.code ? e.code : "unknown"));
-      return { state: { error: "Descarga interrumpida" } };
+      return { state: { error: "La descarga se interrumpió. Inténtalo de nuevo." } };
     }
     if (meta.done >= meta.parts) return finishJr();
     return { state: {} };
@@ -1587,11 +1587,11 @@ export async function screenEvent(ev) {
       };
     } catch (err) {
       const code = err && err.code;
-      const msg = code === "not_member" ? "No eres miembro del grupo." :
-        code === "not_found" ? "Secreto no registrado. Contacta al autor." :
+      const msg = code === "not_member" ? "No pudimos conectarte con el servicio de Kinora. Inténtalo de nuevo." :
+        code === "not_found" ? "El servicio de Kinora no está disponible ahora mismo." :
         code === "rate_limited" ? "Demasiados intentos. Espera un momento." :
-        code === "not_available" ? "Sin acceso a la vault. Intenta de nuevo." :
-        "No se pudo activar. Intenta de nuevo.";
+        code === "not_available" ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo." :
+        "No se pudo activar. Inténtalo de nuevo.";
       return {
         state: { error: msg },
         ui: [{ hide: "kinora_act_progress" }, { show: "kinora_activate_btn" }]

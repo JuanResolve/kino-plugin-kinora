@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.1";
+const VERSION = "4.7.2";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -1473,61 +1473,53 @@ export async function screenEvent(ev) {
     try { value = JSON.parse(value); } catch (e) { /* se deja como texto */ }
   }
 
+  // El botón es un evento permitido para leer la bóveda. Aquí se hace TODO el
+  // trabajo (secreto + verificación + manifiesto) una sola vez; así no se vuelve
+  // a llamar a kino.vault desde el tick del temporizador (prohibido por Kino).
   if (name === "jr_activate") {
     try {
       const token = await jrVaultToken();
-      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_token" };
+      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "token_invalid" };
+      const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
+      if (!check || check.ok !== true) throw { code: "no_catalog" };
+      const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
+      const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
+      const version = String(manifest && manifest.version || "");
+      const prev = jrMeta();
+      const sameVersion = !!(prev && prev.version && String(prev.version) === version);
+      const same = !!(sameVersion && prev.done >= prev.parts);
+      kino.storage.set(JR_TOKEN, token);
+      if (!sameVersion) {
+        for (let i = 0; i < 200; i += 1) {
+          try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
+        }
+        try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
+        jrSaveMeta({
+          version: version,
+          totalBytes: Number(manifest && manifest.totalBytes) || 0,
+          parts: parts.length,
+          done: 0,
+          bytes: 0,
+          hashes: parts.map(function (p) { return p.sha256; }),
+          sizes: parts.map(function (p) { return p.bytes; })
+        });
+      }
+      return { state: { jrPhase: "auth", jrAuth: 0, jrSame: same, error: null } };
     } catch (e) {
-      note("jr activate " + (e && e.code ? e.code : "unknown"));
-      return { state: { error: "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos.", jrPhase: null } };
+      const code = e && e.code ? e.code : "unknown";
+      note("jr activate " + code);
+      const message = code === "token_invalid" || code === "token_revoked"
+        ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos."
+        : "El servicio de Kinora no está disponible ahora mismo. Inténtalo más tarde.";
+      return { state: { error: message, jrPhase: null, jrAuth: 0 } };
     }
-    return { state: { jrPhase: "auth", jrAuth: 0, jrSame: false, error: null } };
   }
 
-  // Fase 1: barra de autenticación; el trabajo real se hace en el primer tick.
+  // Solo anima la barra: ya no toca la bóveda ni la red (eso se hizo en jr_activate).
   if (name === "jr_auth") {
     const step = Number(s.jrAuth) || 0;
-    if (step === 0) {
-      try {
-        const token = await jrVaultToken();
-        if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "token_invalid" };
-        const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
-        if (!check || check.ok !== true) throw { code: "no_catalog" };
-        const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
-        const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
-        const version = String(manifest && manifest.version || "");
-        const prev = jrMeta();
-        const sameVersion = !!(prev && prev.version && String(prev.version) === version);
-        const same = !!(sameVersion && prev.done >= prev.parts);
-        kino.storage.set(JR_TOKEN, token);
-        // Misma versión: se conserva lo descargado (reanuda) o se salta a 100 %.
-        if (!sameVersion) {
-          for (let i = 0; i < 200; i += 1) {
-            try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
-          }
-          try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
-          jrSaveMeta({
-            version: version,
-            totalBytes: Number(manifest && manifest.totalBytes) || 0,
-            parts: parts.length,
-            done: 0,
-            bytes: 0,
-            hashes: parts.map(function (p) { return p.sha256; }),
-            sizes: parts.map(function (p) { return p.bytes; })
-          });
-        }
-        return { state: { jrPhase: "auth", jrAuth: 25, jrSame: same, error: null } };
-      } catch (e) {
-        const code = e && e.code ? e.code : "unknown";
-        note("jr activate " + code);
-        const message = code === "token_invalid" || code === "token_revoked"
-          ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos."
-          : "El servicio de Kinora no está disponible ahora mismo. Inténtalo más tarde.";
-        return { state: { jrPhase: null, jrAuth: 0, error: message } };
-      }
-    }
     const next = Math.min(100, step + 50);
-    if (next < 100) return { state: { jrAuth: next } };
+    if (next < 100) return { state: { jrAuth: next, jrSame: !!s.jrSame } };
     return { state: { jrPhase: s.jrSame ? "complete" : "download", jrAuth: 100, jrSame: false } };
   }
 

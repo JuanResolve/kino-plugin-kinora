@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.17";
+const VERSION = "4.7.18";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -15,6 +15,7 @@ const JR_TOKEN = "jr.token";
 const JR_META = "jr.meta";
 const JR_INDEX = "jr.index";
 const JR_PART = "jr.part.";
+const JR_SEARCH = "jr.search";
 const JR_VAULT_CACHE = "jr.vault.token";
 const JR_VAULT_AT = "jr.vault.at";
 const JR_VAULT_ERR = "jr.vault.err";
@@ -218,41 +219,82 @@ function jrItem(id, row) {
   return item;
 }
 
+// Índice compacto de búsqueda: una línea por título, "<tmdb>\t<s|m>\t<título plegado>".
+// Se arma al terminar la descarga; search() lo lee entero. Si falta, recorre las partes.
+function jrSearchLines() {
+  try {
+    const raw = kino.storage.get(JR_SEARCH);
+    return typeof raw === "string" ? raw : "";
+  } catch (e) {
+    return "";
+  }
+}
+
 function jrSearchLocal(q, type) {
   const meta = jrMeta();
   if (!meta || !meta.version || meta.done < meta.parts) return null;
-  const total = Number(meta.parts) || 0;
   const tokens = foldText(q).split(" ").filter(function (t) { return t; });
   const needle = tokens.join(" ");
+  let index = {};
+  try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) { index = {}; }
+  const docs = {};
+  function rowOf(id) {
+    const part = index[String(id)];
+    if (part === undefined) return null;
+    if (!docs[part]) docs[part] = jrDoc(part);
+    const doc = docs[part];
+    const row = doc && doc.meta ? doc.meta[String(id)] : null;
+    return Array.isArray(row) && row.length ? row : null;
+  }
   const found = [];
+  function take(key, kind, hay) {
+    if (type === "tv" && kind !== "series") return;
+    if (type === "movie" && kind !== "movie") return;
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (hay.indexOf(tokens[i]) < 0) return;
+    }
+    if (found.length >= 200) return;
+    const score = hay === needle ? 0 : hay.indexOf(needle) === 0 ? 1 : 2;
+    found.push({ score: score, id: String(key), at: found.length });
+  }
+  const lines = jrSearchLines();
   let hasMeta = false;
-  for (let n = 0; n < total && found.length < 200; n += 1) {
-    const doc = jrDoc(n);
-    const map = doc && doc.meta;
-    if (!map) continue;
+  if (lines) {
+    const list = lines.split("\n");
+    for (let i = 0; i < list.length && found.length < 200; i += 1) {
+      const line = list[i];
+      if (!line) continue;
+      const cut = line.indexOf("\t");
+      const cut2 = cut < 0 ? -1 : line.indexOf("\t", cut + 1);
+      if (cut < 0 || cut2 < 0) continue;
+      take(line.slice(0, cut), line.charAt(cut + 1) === "s" ? "series" : "movie", line.slice(cut2 + 1));
+    }
     hasMeta = true;
-    for (const key in map) {
-      if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
-      const row = map[key];
-      if (!Array.isArray(row) || !row[0]) continue;
-      const kind = row[2] === "s" ? "series" : "movie";
-      if (type === "tv" && kind !== "series") continue;
-      if (type === "movie" && kind !== "movie") continue;
-      const hay = foldText(row[0]);
-      let match = true;
-      for (let i = 0; i < tokens.length; i += 1) {
-        if (hay.indexOf(tokens[i]) < 0) { match = false; break; }
+  }
+  if (!hasMeta) {
+    const total = Number(meta.parts) || 0;
+    for (let n = 0; n < total && found.length < 200; n += 1) {
+      if (!docs[n]) docs[n] = jrDoc(n);
+      const doc = docs[n];
+      const map = doc && doc.meta;
+      if (!map) continue;
+      hasMeta = true;
+      for (const key in map) {
+        if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+        const row = map[key];
+        if (!Array.isArray(row) || !row[0]) continue;
+        take(key, row[2] === "s" ? "series" : "movie", foldText(row[0]));
       }
-      if (!match) continue;
-      const score = hay === needle ? 0 : hay.indexOf(needle) === 0 ? 1 : 2;
-      found.push({ score: score, item: jrItem(key, row), at: found.length });
     }
   }
   if (!hasMeta) return null;
   found.sort(function (a, b) { return a.score - b.score || a.at - b.at; });
   const items = [];
-  for (let i = 0; i < found.length && items.length < 60; i += 1) items.push(found[i].item);
-  note("search jr q=" + q + " tokens=" + tokens.length + " items=" + items.length);
+  for (let i = 0; i < found.length && items.length < 60; i += 1) {
+    const row = rowOf(found[i].id);
+    if (row) items.push(jrItem(found[i].id, row));
+  }
+  note("search jr index=" + (lines ? "yes" : "no") + " q=" + q + " tokens=" + tokens.length + " items=" + items.length);
   return { items: items };
 }
 
@@ -261,6 +303,10 @@ export async function search(query) {
   note("search q=" + (query && query.q) + " type=" + type);
   const local = jrSearchLocal(query && query.q, type);
   if (local) return local;
+  if (!jrReady() && jrToken()) {
+    note("search jr catalog not ready -> blocked");
+    return { items: [] };
+  }
   note("search jr no metadata -> Kinora");
   const data = await api("/api/search", {
     q: query.q, type: type, audio: "all", batch: 1, cursor: query.cursor
@@ -646,18 +692,20 @@ async function jrVaultToken(force) {
   return "";
 }
 // Verifica el token, trae el manifiesto y deja todo listo para descargar.
-async function jrStart(token) {
+async function jrStart(token, options) {
   note("jrStart begin tokenLen=" + (token ? token.length : 0));
   if (!/^jr_[0-9a-f]{64}$/.test(token)) {
     note("jrStart invalid token format");
     throw { code: "no_token" };
   }
-  note("jrStart verify token");
-  const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
-  note("jrStart verify result ok=" + (check && check.ok));
-  if (!check || check.ok !== true) {
-    note("jrStart verify failed");
-    throw { code: "no_catalog" };
+  if (!(options && options.skipVerify)) {
+    note("jrStart verify token");
+    const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
+    note("jrStart verify result ok=" + (check && check.ok));
+    if (!check || check.ok !== true) {
+      note("jrStart verify failed");
+      throw { code: "no_catalog" };
+    }
   }
   note("jrStart fetch manifest");
   const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
@@ -675,6 +723,7 @@ async function jrStart(token) {
       try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
     }
     try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
+    try { kino.storage.remove(JR_SEARCH); } catch (e) { /* nada */ }
     jrSaveMeta({
       version: version,
       totalBytes: Number(manifest && manifest.totalBytes) || 0,
@@ -706,6 +755,25 @@ function jrReady() {
   const ready = !!(meta && meta.version && meta.done >= meta.parts);
   note("jrReady=" + ready + " version=" + (meta && meta.version) + " done=" + (meta && meta.done) + " parts=" + (meta && meta.parts) + " indexed=" + (meta && meta.indexed));
   return ready;
+}
+
+// Con acceso pero sin catálogo completo: el home de Kinora se muestra y la
+// descarga avanza mientras la pantalla está abierta.
+function jrImporting() {
+  return !!jrToken() && !jrReady();
+}
+
+function jrImportPct() {
+  const meta = jrMeta();
+  if (!meta || !meta.parts) return 0;
+  const total = Number(meta.totalBytes) || 0;
+  const done = Number(meta.bytes) || 0;
+  const pct = total > 0 ? Math.floor((done / total) * 100) : Math.floor(((Number(meta.done) || 0) / meta.parts) * 100);
+  return Math.max(0, Math.min(99, pct));
+}
+
+function jrImportToast() {
+  return "Espera a que termine de descargar el catálogo (" + jrImportPct() + " %). La búsqueda se activa al terminar.";
 }
 
 // Indica si un título (por id TMDB) está en el catálogo de JuanResolve.
@@ -1555,6 +1623,7 @@ function finishJr() {
   note("finishJr meta version=" + meta.version + " parts=" + meta.parts + " done=" + meta.done);
   try {
     const index = {};
+    const lines = [];
     let totalTitles = 0;
     for (let n = 0; n < meta.parts; n += 1) {
       let doc = null;
@@ -1564,9 +1633,24 @@ function finishJr() {
       for (const key in titles) {
         if (Object.prototype.hasOwnProperty.call(titles, key)) { index[key] = n; partCount += 1; totalTitles += 1; }
       }
+      const rows = doc && doc.meta ? doc.meta : {};
+      for (const key in rows) {
+        if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
+        const row = rows[key];
+        if (!Array.isArray(row) || !row[0]) continue;
+        lines.push(key + "\t" + (row[2] === "s" ? "s" : "m") + "\t" + foldText(row[0]));
+      }
       note("finishJr part " + n + " titles=" + partCount);
     }
     kino.storage.set(JR_INDEX, JSON.stringify(index));
+    // Índice de búsqueda compacto: search() ya no recorre las partes.
+    try {
+      kino.storage.set(JR_SEARCH, lines.join("\n"));
+      note("finishJr search index lines=" + lines.length);
+    } catch (e2) {
+      note("finishJr search index too big");
+      try { kino.storage.remove(JR_SEARCH); } catch (e3) { /* nada */ }
+    }
     meta.indexed = true;
     jrSaveMeta(meta);
     note("finishJr index built keys=" + Object.keys(index).length + " totalTitles=" + totalTitles);
@@ -1754,6 +1838,13 @@ function homeBody(s, active, insets) {
   const rows = s.rows || [];
   const hero = active === "inicio" && rows.length ? rows[0].items : null;
   const below = [];
+  if (jrImporting()) {
+    below.push({
+      type: "Text", key: "kinora_importing", style: "caption", color: "muted",
+      text: "Descargando catálogo… " + jrImportPct() + " %",
+      textEn: "Downloading catalog… " + jrImportPct() + " %"
+    });
+  }
   if (!rows.length) {
     below.push.apply(below, skeletonNodes());
   } else {
@@ -1807,8 +1898,11 @@ function subScreen(key, title, titleEn, nodes) {
 
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
-  if (s.jrPhase || !jrToken() || !jrReady()) {
-    if (s.jrPhase || s.jrChecked) return activationScreen(s);
+  if (s.jrPhase) return activationScreen(s);
+  // Con acceso, el home de Kinora se abre aunque el catálogo completo siga
+  // descargándose; sin acceso, la bóveda decide si hay que activar.
+  if (!jrToken()) {
+    if (s.jrChecked) return activationScreen(s);
     // Primera entrada sin activar: comprueba la bóveda automáticamente.
     const token = await jrVaultToken(false);
     if (JR_TOKEN_RE.test(token)) {
@@ -1862,7 +1956,7 @@ export async function screen(ctx) {
   const reload = roundButton("kinora_refresh_btn", "refresh", "Recargar", "Reload", "refresh");
 
   if (tv) {
-    return {
+    return withTick({
       type: "Scaffold", key: "kinora_screen", ...back,
       appBar: {
         type: "AppBar", key: "kinora_appbar", mergeWithKinoBar: true, dense: true, divider: false,
@@ -1874,7 +1968,7 @@ export async function screen(ctx) {
         ]
       },
       body: { type: "SingleChildScrollView", key: "kinora_scroll", children: content }
-    };
+    });
   }
 
   // Inmersivo: Kino pinta su propia X arriba a la derecha, así que se deja libre ese hueco.
@@ -1891,6 +1985,12 @@ export async function screen(ctx) {
     body: { type: "Stack", key: "kinora_cine", children: layers }
   };
   if (immersive) root.immersive = true;
+  return withTick(root);
+}
+
+// La descarga avanza solo mientras la pantalla está abierta.
+function withTick(root) {
+  if (!jrReady() && jrMeta()) root.every = { ms: 1500, event: "jr_tick" };
   return root;
 }
 
@@ -2030,7 +2130,7 @@ export async function screenEvent(ev) {
       }
     } catch (e) {
       note("jr catalog " + (e && e.code ? e.code : "unknown"));
-      return { state: { error: "La descarga se interrumpió. Inténtalo de nuevo." } };
+      return { state: { error: "La descarga se interrumpió. Inténtalo de nuevo." }, toast: "La descarga se interrumpió. Inténtalo de nuevo." };
     }
     if (meta.done >= meta.parts) return finishJr();
     return { state: {} };
@@ -2061,21 +2161,38 @@ export async function screenEvent(ev) {
 
   if (name === "open") {
     const tab = s.tab || "inicio";
+    // Vuelta al plugin: se comprueba el catálogo una vez. Si hay uno nuevo, la
+    // descarga empieza y el home de Kinora se abre igual, sin tapar la pantalla.
+    const started = {};
+    if (!jrReady() && jrToken() && !s.jrPhase) {
+      started.jrChecked = true;
+      try {
+        const prev = jrMeta();
+        await jrStart(jrToken(), { skipVerify: !!(prev && Number(prev.done) > 0) });
+      } catch (e) {
+        const code = e && e.code ? e.code : "unavailable";
+        note("jr open " + code);
+        if (code === "no_catalog") {
+          return { state: { view: "home", tab: tab, jrPhase: "maintenance", jrChecked: true, rows: s.rows || [] } };
+        }
+        // Sin red: el home sigue; la próxima entrada lo reintenta.
+      }
+    }
     let loaded;
     try {
       loaded = await loadTab(tab);
     } catch (e) {
       loaded = { rows: s.rows || [] };
     }
-    return {
-      state: {
-        view: "home", tab: tab, rows: compactRows(loaded.rows || []),
-        hero: loaded.hero ? compact(loaded.hero) : s.hero || null,
-        heroLangs: loaded.hero ? await heroLangs(loaded.hero) : (s.heroLangs || []),
-        server: (await activeServer()) || s.server || "",
-        loading: false
-      }
+    const openState = {
+      view: "home", tab: tab, rows: compactRows(loaded.rows || []),
+      hero: loaded.hero ? compact(loaded.hero) : s.hero || null,
+      heroLangs: loaded.hero ? await heroLangs(loaded.hero) : (s.heroLangs || []),
+      server: (await activeServer()) || s.server || "",
+      loading: false
     };
+    for (const k in started) openState[k] = started[k];
+    return { state: openState };
   }
 
   if (name === "tab") {
@@ -2114,10 +2231,13 @@ export async function screenEvent(ev) {
   }
 
   if (name === "open_search") {
+    // Como MegaVideo: la búsqueda espera a que el catálogo esté completo.
+    if (!jrReady() && jrToken()) return { toast: jrImportToast() };
     return { state: { view: "search", query: "", searchItems: [] }, ui: [{ focus: "kinora_q" }] };
   }
 
   if (name === "search") {
+    if (!jrReady() && jrToken()) return { toast: jrImportToast() };
     const q = typeof value === "string" ? value.trim() : "";
     if (!q) return { state: { query: "", searchItems: [] } };
     try {

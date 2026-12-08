@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.13";
+const VERSION = "4.7.14";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -20,6 +20,9 @@ const JR_VAULT_AT = "jr.vault.at";
 const JR_VAULT_ERR = "jr.vault.err";
 const JR_VAULT_TTL = 3600000;
 const JR_TOKEN_RE = /^jr_[0-9a-f]{64}$/;
+const VAULT = "https://secrets.kinoverse.app";
+const VAULT_REPO = "juanresolve/kino-plugin-kinora";
+const VAULT_PLUGIN = "kinora";
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAACACAYAAACV4htIAAADDUlEQVR42u3dsQ2AMBAEwXvjyAVQA/1XSAMEBMjC1kwJDlf3UOO8AgAAAOyteQIAAAAQAAAAAIAN9CTlGQAAACAWAAAAAIAAAAAAAMQJAAAAACAAAAAAAAIAAAAAEN8AAAAAAPJmASACAAAAgBMAAAAAQAAAAAAABAAAAADANwAAAAAACwAAAADAAgAAAACwAAAAAAAsAAAAAEAAAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAJ4CwOEZAAAAwAIAAAAAEAAAAAAAJwAAAACABQAAAABgAQAAAAAIAAAAAIATAAAAAMACAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAAQAAAAAQAAAAAAAAQAAAAAQAAAAAAABAAAAAPhtAOieAQAAACwAAAAAAAEAAAAAEAAAAAAA3wAAAAAALAAAAAAAAQAAAABwAgAAAABYAAAAAIAAAAAAADgBAAAAACwAAAAAAAEAAAAAcAIAAAAAWAAAAAAAAgAAAADgBAAAAAAsAAAAAAABAAAAAHACAAAAAFgAAAAAAAIAAAAAIAAAAAAAvgEAAAAAWAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAAIAAAAAAAAIAAAAAIAAAAAAASwWA5hkAAADAAgAAAAAQAAAAAAAnAAAAAIAFAAAAAGABAAAAAFgAAAAAABYAAAAAgAAAAAAATgAAAAAACwAAAABAAAAAAAAEAAAAAEAAAAAAAD4PAOUZAAAAwAIAAAAAEAAAAAAAAQAAAADwDQAAAABAAAAAAACcAAAAAAAWAAAAAIAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAAz+QUgAAAAxAIAAAAAiAUAAAAAEAsAAAAAIBYAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAACAAAAAAAAs6QYVOgMZXSlHBQAAAABJRU5ErkJggg==";
 const RANK_ART = [
   { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEUAAACgCAMAAABt2lEqAAAAYFBMVEUff/+Irf9/f/9ggr1/v/+Isv+ZzP8JFSgAAACHs/4ABBGCrvmSwv9BW4iFsf9/qv9jhcI7VH1YeLGFsf+Fsf+Fsf+GtP8zSnA9V4IAAP9tktBmmf////8A//+Frv+GtP+ZO3AMAAAAIHRSTlMDJwL5BFoF6wD+6P7/88oG+fL3sDSJePLzAfoFAQFYG4RG19sAAAERSURBVHja7drNboJAFIbhsbb1DIxYfgYVsd7/XUoaiFqGlDOwafK+e56csJrFZ0SkKm18ZdUJRi7eLqu+iDnXbqHi6rOp7PI2pv8naVz9vzHDWXH1X/8oqS2Op1zf6VjY9KG4PIkrd8/KPtnFlOxRUFBQUFBQ/okSfDMoFWubYtyM+34p47eUdY1C8VPvOvulUKbfmBpF6lUU+VhDaeXmy+ylmFuurbx0kCxCkav5PDwXp8gqt6CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCsrGwVK71ppflzRfhYDIaUcvaicVgvjpV38bPXlcOScqy0ssl0q84qoMibfGsXpgGlm8BqGN+tXSXczWeK5e0dFYZqUkmzGdEAAAAASUVORK5CYII=", w: 69 },
@@ -412,16 +415,84 @@ function jrVaultMessage(code) {
   if (code === "token_invalid" || code === "token_revoked" || code === "invalid_token" || code === "unauthorized" || code === "auth") {
     return "Tu acceso a JuanResolve ya no es válido. Pide un código de un solo uso al dev.";
   }
+  if (code === "forbidden") return "No pudimos verificarte: únete al grupo de KinoTV y vuelve a intentarlo.";
   if (code === "permission_denied") return "Falta el permiso de identidad. Actívalo en Ajustes › Plugins.";
   if (code === "rate_limited") return "Demasiados intentos. Espera un momento.";
   if (code === "not_available" || code === "unavailable") return "No pudimos conectar con la activación. Inténtalo de nuevo.";
   return "No se pudo activar. Inténtalo de nuevo.";
 }
 
-// Lee el token de la bóveda (cap. identity + vault, apiVersion 28). Igual que
-// en el resto de plugins con bóveda: primero identifica a la persona y luego
-// pide el secreto; si falla se guarda el motivo y la pantalla ofrece reintentar
-// y el código de un solo uso. Cachea el token ~1 h para no gastar la cuota.
+// Lee el token de la bóveda oficial de Kino (secrets.kinoverse.app) con el
+// flujo documentado: desafío -> atestación de Kino -> POST del secreto. Si la
+// lectura directa falla, prueba kino.vault (apiVersion 28). Cachea ~1 h.
+function jrVaultSave(token) {
+  try {
+    kino.storage.set(JR_VAULT_CACHE, token);
+    kino.storage.set(JR_VAULT_AT, String(Date.now()));
+    kino.storage.remove(JR_VAULT_ERR);
+  } catch (e) {
+    note("vault cache write error");
+  }
+}
+
+async function jrVaultDirect() {
+  note("vault direct challenge");
+  const ch = await kino.fetch(VAULT + "/session/challenge", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: { json: {} },
+    timeoutMs: 8000
+  });
+  note("vault direct challenge status=" + ch.status);
+  if (ch.status === 429) throw { code: "rate_limited" };
+  if (!ch.ok) throw { code: "http_" + ch.status };
+  const chData = await ch.json();
+  const challenge = chData && typeof chData.challenge === "string" ? chData.challenge : "";
+  if (!challenge) throw { code: "unavailable" };
+  if (!kino.identity || typeof kino.identity.telegram !== "function") throw { code: "not_available" };
+  const who = await kino.identity.telegram({ challenge: challenge });
+  if (!who || !who.id || !who.deviceKey || !who.signature) throw { code: "not_available" };
+  const author = typeof who.author === "string" && who.author ? who.author : "";
+  const codeHash = typeof who.codeHash === "string" ? who.codeHash : "";
+  note("vault direct who id=" + String(who.id).slice(0, 8) + "… author=" + (author || "(sin firmar)") +
+    " codeHash=" + (codeHash ? codeHash.slice(0, 16) + "…" : "none") +
+    " gateToken=" + (who.token ? "yes" : "no"));
+  const payload = {
+    pluginId: VAULT_PLUGIN,
+    challenge: challenge,
+    id: who.id,
+    deviceKey: who.deviceKey,
+    signature: who.signature,
+    author: author,
+    codeHash: codeHash
+  };
+  if (who.token) payload.token = who.token;
+  note("vault direct secret");
+  const res = await kino.fetch(VAULT + "/secrets/" + VAULT_REPO, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: { json: payload },
+    timeoutMs: 10000
+  });
+  note("vault direct secret status=" + res.status);
+  if (res.status === 404) throw { code: "not_found" };
+  if (res.status === 403) throw { code: "forbidden" };
+  if (res.status === 429) throw { code: "rate_limited" };
+  if (res.status === 503) throw { code: "unavailable" };
+  if (!res.ok) throw { code: "http_" + res.status };
+  const data = await res.json();
+  const secret = data && data.secret !== undefined ? data.secret : data;
+  let shape = secret === null || secret === undefined ? "null" : typeof secret;
+  let keys = "";
+  try {
+    if (secret && typeof secret === "object") keys = Object.keys(secret).join(",");
+  } catch (e) { keys = "?"; }
+  const token = jrVaultFind(secret, 0);
+  note("vault direct secret type=" + shape + " keys=" + (keys || "none") +
+    " token=" + (token ? "yes" : "no") + " len=" + token.length);
+  return token;
+}
+
 async function jrVaultToken(force) {
   if (!force) {
     try {
@@ -437,68 +508,43 @@ async function jrVaultToken(force) {
     }
   }
   note("vault start force=" + !!force + " vaultType=" + (typeof kino.vault));
+  let reason = "";
   try {
-    if (kino.identity && typeof kino.identity.telegram === "function") {
-      try {
-        // Con un desafío propio se obtiene exactamente lo que Kino atestigua
-        // (nunca el token): sirve para comparar autor y código con el registro.
-        const nonce = "kinora-diagnostico-" + String(Date.now()).slice(-8);
-        const me = await kino.identity.telegram({ challenge: nonce });
-        const author = me && typeof me.author === "string" && me.author ? me.author : "(sin firmar)";
-        const codeHash = me && typeof me.codeHash === "string" && me.codeHash ? String(me.codeHash).slice(0, 16) + "…" : "none";
-        note("vault identity id=" + (me && me.id ? String(me.id).slice(0, 8) + "…" : "none") +
-          " author=" + author + " codeHash=" + codeHash +
-          " deviceKey=" + (me && me.deviceKey ? "yes" : "no") +
-          " gateToken=" + (me && me.token ? "yes" : "no"));
-      } catch (e) {
-        note("vault identity error code=" + (e && e.code ? e.code : "unknown"));
+    const token = await jrVaultDirect();
+    if (token) {
+      jrVaultSave(token);
+      note("vault ok direct");
+      return token;
+    }
+    reason = "empty";
+  } catch (e) {
+    reason = e && e.code ? e.code : "unavailable";
+    note("vault direct error code=" + reason + " msg=" + (e && e.message ? e.message : ""));
+  }
+  // Solo se recurre a kino.vault si el fallo directo fue transitorio.
+  const retryKv = !reason || reason === "unavailable" || reason === "not_available" || reason.indexOf("http_") === 0;
+  if (retryKv && typeof kino.vault === "object" && kino.vault) {
+    try {
+      note("vault fallback get");
+      const secret = await kino.vault.get();
+      const token = jrVaultFind(secret, 0);
+      note("vault fallback token=" + (token ? "yes" : "no"));
+      if (token) {
+        jrVaultSave(token);
+        note("vault ok fallback");
+        return token;
       }
-    } else {
-      note("vault identity unavailable");
-    }
-  } catch (e) {
-    note("vault identity call error");
-  }
-  if (typeof kino.vault !== "object" || !kino.vault) {
-    note("vault no object");
-    jrVaultStoreError("not_available");
-    return "";
-  }
-  try {
-    note("vault get");
-    const secret = await kino.vault.get();
-    let shape = "null";
-    try {
-      shape = secret === null || secret === undefined ? "null" : typeof secret;
-    } catch (e) { shape = "?"; }
-    let keys = "";
-    try {
-      if (secret && typeof secret === "object") keys = Object.keys(secret).join(",");
-    } catch (e) { keys = "?"; }
-    const token = jrVaultFind(secret, 0);
-    note("vault got type=" + shape + " keys=" + (keys || "none") + " token=" + (token ? "yes" : "no") + " len=" + token.length);
-    if (!token) {
-      note("vault secret empty");
-      jrVaultStoreError(secret ? "empty" : "not_found");
-      return "";
-    }
-    try {
-      kino.storage.set(JR_VAULT_CACHE, token);
-      kino.storage.set(JR_VAULT_AT, String(Date.now()));
-      kino.storage.remove(JR_VAULT_ERR);
+      if (!reason) reason = secret ? "empty" : "not_found";
     } catch (e) {
-      note("vault cache write error");
+      const code = e && e.code ? e.code : "unavailable";
+      note("vault fallback error code=" + code);
+      if (!reason) reason = code;
     }
-    note("vault ok");
-    return token;
-  } catch (e) {
-    const code = e && e.code ? e.code : "unavailable";
-    note("vault error code=" + code + " msg=" + (e && e.message ? e.message : ""));
-    jrVaultStoreError(code);
-    return "";
   }
+  jrVaultStoreError(reason || "unavailable");
+  note("vault failed reason=" + (reason || "unavailable"));
+  return "";
 }
-
 // Verifica el token, trae el manifiesto y deja todo listo para descargar.
 async function jrStart(token) {
   note("jrStart begin tokenLen=" + (token ? token.length : 0));

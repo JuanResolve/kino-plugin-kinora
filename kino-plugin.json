@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.7.13",
+  "version": "4.7.14",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -11,7 +11,8 @@
   "hosts": [
     "kinora.com.co",
     "juan-kinora.juandiscordrpc.workers.dev",
-    "juanresolve.juandiscordrpc.workers.dev"
+    "juanresolve.juandiscordrpc.workers.dev",
+    "secrets.kinoverse.app"
   ],
   "streamHosts": "any",
   "capabilities": [
@@ -133,6 +134,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "bd2c98d0287b12f50efe6f7489447ad8b59b5e74d6d3664bc48258f4207e9add77467068a322eabad5135259f1d9e427fe76b559b0a191c2af8da17cc2a01a08"
+    "value": "cb90986b3571c68bf5451b1695b654b7d248e0d8e149c0f502dd55c751a1884176bd5ccc780f39a702f65075f4b8eff8f698beb164060b7faa101d130b83690f"
   }
 }

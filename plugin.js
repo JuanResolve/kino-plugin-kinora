@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.2";
+const VERSION = "4.7.3";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -412,12 +412,48 @@ function jrToken() {
   }
 }
 
-// El token lo publica el autor en la bóveda; el plugin lo lee de ahí, no del usuario.
+// Lee el secreto de la bóveda si está disponible. Si no, devuelve "" y la
+// pantalla ofrece un código de un solo uso.
 async function jrVaultToken() {
-  if (typeof kino.vault !== "object" || !kino.vault) throw { code: "no_vault" };
-  const secret = await kino.vault.get();
-  const raw = secret && (secret.jrToken || secret.juanresolve || secret.token);
-  return typeof raw === "string" ? raw.trim() : "";
+  try {
+    if (typeof kino.vault !== "object" || !kino.vault) return "";
+    const secret = await kino.vault.get();
+    const raw = secret && (secret.jrToken || secret.juanresolve || secret.token);
+    return typeof raw === "string" ? raw.trim() : "";
+  } catch (e) {
+    note("vault " + (e && e.code ? e.code : "error"));
+    return "";
+  }
+}
+
+// Verifica el token, trae el manifiesto y deja todo listo para descargar.
+async function jrStart(token) {
+  if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_token" };
+  const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
+  if (!check || check.ok !== true) throw { code: "no_catalog" };
+  const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
+  const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
+  const version = String(manifest && manifest.version || "");
+  const prev = jrMeta();
+  const sameVersion = !!(prev && prev.version && String(prev.version) === version);
+  const same = !!(sameVersion && prev.done >= prev.parts);
+  kino.storage.set(JR_TOKEN, token);
+  if (!sameVersion) {
+    for (let i = 0; i < 200; i += 1) {
+      try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
+    }
+    try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
+    jrSaveMeta({
+      version: version,
+      totalBytes: Number(manifest && manifest.totalBytes) || 0,
+      parts: parts.length,
+      done: 0,
+      bytes: 0,
+      hashes: parts.map(function (p) { return p.sha256; }),
+      sizes: parts.map(function (p) { return p.bytes; })
+    });
+  }
+  return { jrPhase: "auth", jrAuth: 0, jrSame: same, error: null };
 }
 
 function jrMeta() {
@@ -1028,6 +1064,7 @@ function activationScreen(s) {
   const authing = phase === "auth";
   const complete = phase === "complete";
   const downloading = phase === "download" || (!phase && !!(meta && meta.version && meta.done < meta.parts));
+  const maintenance = phase === "maintenance";
   const total = (meta && meta.totalBytes) || 0;
   const done = (meta && meta.bytes) || 0;
   const percent = complete ? 100 : downloading && total > 0 ? Math.max(0, Math.min(100, Math.floor((done / total) * 100))) : 0;
@@ -1044,6 +1081,27 @@ function activationScreen(s) {
       textAlign: "center", color: "secondary"
     }
   ];
+  if (maintenance) {
+    children.push({
+      type: "Text", key: "jr_act_maint",
+      text: "Los servidores de JuanResolve están en mantenimiento",
+      textEn: "JuanResolve servers are under maintenance",
+      textAlign: "center", color: "error"
+    });
+    children.push({
+      type: "Text", key: "jr_act_beta",
+      text: "Pide un código de un solo uso al dev si quieres ser beta tester",
+      textEn: "Ask the dev for a one-time code if you want to be a beta tester",
+      textAlign: "center", color: "secondary"
+    });
+    children.push({
+      type: "Form", key: "jr_beta_form", onSubmitted: "jr_beta",
+      children: [{
+        type: "TextField", key: "code",
+        labelText: "Código de un solo uso", labelTextEn: "One-time code"
+      }]
+    });
+  }
   if (authing) {
     children.push({
       type: "LinearProgressIndicator", key: "jr_act_progress", value: authPercent / 100,
@@ -1056,7 +1114,7 @@ function activationScreen(s) {
       labelText: "Descargando catálogo desde JuanResolve… " + percent + "%",
       labelTextEn: "Downloading catalogue from JuanResolve… " + percent + "%"
     });
-  } else {
+  } else if (!maintenance) {
     children.push({
       type: "Text", key: "jr_act_donate_note",
       text: "Hostear y mantener todo funcionando cuesta tiempo y dinero, apoya al desarrollador con una donación.",
@@ -1349,7 +1407,19 @@ function subScreen(key, title, titleEn, nodes) {
 
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
-  if (s.jrPhase || !jrToken() || !jrReady()) return activationScreen(s);
+  if (s.jrPhase || !jrToken() || !jrReady()) {
+    if (s.jrPhase || s.jrChecked) return activationScreen(s);
+    // Primera entrada sin activar: comprueba la bóveda automáticamente.
+    const token = await jrVaultToken();
+    if (/^jr_[0-9a-f]{64}$/.test(token)) {
+      try {
+        return activationScreen(Object.assign({}, s, await jrStart(token), { jrChecked: true }));
+      } catch (e) {
+        note("jr auto " + (e && e.code ? e.code : "unknown"));
+      }
+    }
+    return activationScreen(Object.assign({}, s, { jrChecked: true, jrPhase: "maintenance" }));
+  }
   const tv = !!ctx && ctx.device === "tv";
   let active = "inicio";
   for (let i = 0; i < TABS.length; i += 1) if (TABS[i].value === s.tab) active = s.tab;
@@ -1469,49 +1539,35 @@ export async function screenEvent(ev) {
   const name = ev && ev.name ? String(ev.name) : "";
   const s = (ev && ev.state) || {};
   let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
-  if (typeof value === "string" && value.charAt(0) === '"') {
+  if (typeof value === "string" && (value.charAt(0) === '"' || value.charAt(0) === "{")) {
     try { value = JSON.parse(value); } catch (e) { /* se deja como texto */ }
   }
 
-  // El botón es un evento permitido para leer la bóveda. Aquí se hace TODO el
-  // trabajo (secreto + verificación + manifiesto) una sola vez; así no se vuelve
-  // a llamar a kino.vault desde el tick del temporizador (prohibido por Kino).
+  // Reintento manual: vuelve a mirar la bóveda y, si hay secreto, activa.
   if (name === "jr_activate") {
     try {
       const token = await jrVaultToken();
-      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "token_invalid" };
-      const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
-      if (!check || check.ok !== true) throw { code: "no_catalog" };
-      const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
-      const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
-      const version = String(manifest && manifest.version || "");
-      const prev = jrMeta();
-      const sameVersion = !!(prev && prev.version && String(prev.version) === version);
-      const same = !!(sameVersion && prev.done >= prev.parts);
-      kino.storage.set(JR_TOKEN, token);
-      if (!sameVersion) {
-        for (let i = 0; i < 200; i += 1) {
-          try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
-        }
-        try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
-        jrSaveMeta({
-          version: version,
-          totalBytes: Number(manifest && manifest.totalBytes) || 0,
-          parts: parts.length,
-          done: 0,
-          bytes: 0,
-          hashes: parts.map(function (p) { return p.sha256; }),
-          sizes: parts.map(function (p) { return p.bytes; })
-        });
-      }
-      return { state: { jrPhase: "auth", jrAuth: 0, jrSame: same, error: null } };
+      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_secret" };
+      return { state: await jrStart(token) };
     } catch (e) {
-      const code = e && e.code ? e.code : "unknown";
-      note("jr activate " + code);
-      const message = code === "token_invalid" || code === "token_revoked"
-        ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo en unos minutos."
-        : "El servicio de Kinora no está disponible ahora mismo. Inténtalo más tarde.";
-      return { state: { error: message, jrPhase: null, jrAuth: 0 } };
+      note("jr activate " + (e && e.code ? e.code : "unknown"));
+      return { state: { jrPhase: "maintenance", jrChecked: true, error: null } };
+    }
+  }
+
+  // Código de un solo uso (respaldo cuando la bóveda no entrega el secreto).
+  if (name === "jr_beta") {
+    let codeValue = value;
+    if (codeValue && typeof codeValue === "object") codeValue = codeValue.code;
+    const code = String(codeValue || "").trim();
+    if (!code) return { state: { jrPhase: "maintenance", jrChecked: true, error: "Escribe el código de un solo uso." } };
+    try {
+      const res = await jrApi("/v1/auth/redeem", { method: "POST", body: { code: code }, timeoutMs: 8000 });
+      if (!res || res.ok !== true || !res.token) throw { code: "code_invalid" };
+      return { state: await jrStart(res.token) };
+    } catch (e) {
+      note("jr beta " + (e && e.code ? e.code : "unknown"));
+      return { state: { jrPhase: "maintenance", jrChecked: true, error: "Código inválido o ya usado. Pide otro al dev." } };
     }
   }
 
@@ -1567,9 +1623,8 @@ export async function screenEvent(ev) {
     try {
       if (typeof kino.sleep === "function") await kino.sleep(3000);
       if (typeof kino.vault !== "object") throw { code: "not_available" };
-      const secret = await kino.vault.get();
-      const token = secret && secret.token;
-      if (!token) throw { code: "not_found" };
+      const token = await jrVaultToken();
+      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "not_found" };
       kino.storage.set(CREDENTIAL_KEY, token);
       return {
         state: { error: null, tab: "inicio" },

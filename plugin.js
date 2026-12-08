@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.14";
+const VERSION = "4.7.15";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -684,11 +684,6 @@ async function jrApi(path, options) {
   return await r.json();
 }
 
-function jrFlags(lang) {
-  // Latino siempre con prioridad sobre castellano.
-  return ["L", "E", "S"];
-}
-
 // Copia del título en el catálogo; null si no hay o no responde.
 async function jrStream(media, id, season, episode, lang, leftMs) {
   note("jrStream start media=" + media + " id=" + id + " season=" + season + " episode=" + episode + " lang=" + lang);
@@ -728,8 +723,10 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       return null;
     }
 
-    const order = jrFlags(lang);
-    const picks = [];
+    // Solo copias en latino. Si el título no tiene ninguna, se conservan las
+    // demás para que siga siendo reproducible.
+    const latino = [];
+    const rest = [];
     for (let i = 0; i < list.length; i += 1) {
       const entry = list[i];
       if (!entry || !entry[0]) continue;
@@ -737,18 +734,21 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         if (entry[3] == null || entry[4] == null) continue;
         if (String(entry[3]) !== String(season) || String(entry[4]) !== String(episode)) continue;
       } else if (entry[3] != null) continue;
-      let rank = order.indexOf(String(entry[1] || ""));
-      if (rank < 0) rank = order.length;
-      picks.push({ url: entry[0], rank: rank, kbps: Number(entry[2]) || 0 });
+      const pick = { url: entry[0], kbps: Number(entry[2]) || 0, at: i };
+      if (String(entry[1] || "") === "L") latino.push(pick);
+      else rest.push(pick);
     }
-    note("jrStream picks=" + picks.length);
+    const picks = latino.length ? latino : rest;
+    note("jrStream picks=" + picks.length + " latino=" + latino.length);
     if (!picks.length) {
       note("jrStream no picks");
       return null;
     }
-    picks.sort(function (a, b) { return a.rank - b.rank || b.kbps - a.kbps; });
+    // Los más rápidos primero: el catálogo trae los kbps medidos de cada copia.
+    picks.sort(function (a, b) { return b.kbps - a.kbps || a.at - b.at; });
 
     const limit = Math.min(8, picks.length);
+    let served = 0;
     const alternatives = [];
     let main = null;
     for (let i = 0; i < limit; i += 1) {
@@ -803,7 +803,9 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         }
         note("jrStream probe ok=" + (probe && probe.ok) + " quality=" + (probe && probe.quality));
         if (!probe.ok) continue;
-        const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS };
+        served += 1;
+        // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
+        const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS, label: "JuanResolve " + served };
         if (!main) {
           main = entry;
           note("jrStream main set");
@@ -991,7 +993,10 @@ export async function resolve(ref, options) {
   let isLive = false;
   let chosen = null;
   if (parts[0] !== "live" && !plain) {
-    const viaJr = await jrStream(parts[0] === "tv" ? "tv" : "movie", parts[1], parts[2], parts[3], forcedLang, left);
+    const isTv = parts[0] === "tv";
+    // Los subtítulos se piden en paralelo mientras se prueban las copias.
+    const subsTask = jrSubs(parts[1] || "", isTv ? parts[2] : "", isTv ? parts[3] : "", "");
+    const viaJr = await jrStream(isTv ? "tv" : "movie", parts[1], parts[2], parts[3], forcedLang, left);
     note("resolve viaJr=" + (viaJr ? "found" : "null"));
     if (viaJr) {
       const jrInfo = langInfo(forcedLang || "es-MX");
@@ -1000,20 +1005,24 @@ export async function resolve(ref, options) {
         mime: viaJr.mime || HLS,
         expiresInSeconds: 7200,
         headers: HLS_HEADERS,
-        label: ("JuanResolve" + (viaJr.quality ? " · " + viaJr.quality : "")).slice(0, 48)
+        label: String(viaJr.label || "JuanResolve 1").slice(0, 48)
       };
       if (Array.isArray(viaJr.alternatives) && viaJr.alternatives.length) {
-        jrStreamOut.alternatives = viaJr.alternatives.map(function (a) {
+        jrStreamOut.alternatives = viaJr.alternatives.map(function (a, i) {
           return {
             url: a.url,
             mime: a.mime || HLS,
             headers: a.headers || HLS_HEADERS,
-            label: ("JuanResolve" + (a.quality ? " · " + a.quality : "")).slice(0, 48)
+            label: String(a.label || "JuanResolve " + (i + 2)).slice(0, 48)
           };
         });
       }
+      // Kino carga estos subtítulos al reproducir y los guarda junto a la descarga.
+      let subs = [];
+      try { subs = await subsTask; } catch (e) { subs = []; }
+      if (subs.length) jrStreamOut.subtitles = subs;
       streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
-      note("stream mode=jr lang=" + jrInfo.name + " total_ms=" + (Date.now() - started));
+      note("stream mode=jr lang=" + jrInfo.name + " subs=" + subs.length + " total_ms=" + (Date.now() - started));
       return jrStreamOut;
     }
   } else {
@@ -1040,38 +1049,90 @@ export async function sign(arg) {
   return { headers: headers };
 }
 
-export async function subtitles(query) {
-  const params = {
-    media: query.kind === "series" ? "tv" : "movie",
-    lang: "es,es-MX,es-ES,en,pt-BR,pt-PT,fr,it,de"
-  };
-  if (query.tmdbId) params.id = query.tmdbId;
-  if (query.imdbId) params.imdb = query.imdbId;
-  if (query.kind === "series") {
-    params.season = query.season || 1;
-    params.episode = query.episode || 1;
+// Subtítulos de Kinora, con caché para no pedirlos dos veces (al reproducir y
+// al abrir la lista del reproductor).
+const subsCache = new Map();
+const SUBS_CACHE_MS = 30 * 60 * 1000;
+const SUBS_LANGS = "es,es-MX,es-ES,en,pt-BR,pt-PT";
+const SUBS_ORDER = ["es-MX", "es", "es-ES", "en", "pt-BR", "pt-PT"];
+
+function subsRank(lang) {
+  const code = String(lang || "");
+  const short = code.slice(0, 2);
+  for (let i = 0; i < SUBS_ORDER.length; i += 1) {
+    if (SUBS_ORDER[i] === code) return i;
   }
-  const data = await api("/api/subs", params);
-  const wanted = query.languages || [];
-  const rank = (s) => {
-    const lang = String(s.language || "").slice(0, 2);
-    const i = wanted.indexOf(lang);
-    return i < 0 ? 99 : i;
+  for (let i = 0; i < SUBS_ORDER.length; i += 1) {
+    if (SUBS_ORDER[i].slice(0, 2) === short) return i + 0.5;
+  }
+  return 50;
+}
+
+async function jrSubs(id, season, episode, imdb) {
+  if (!id && !imdb) return [];
+  const key = String(id || imdb) + ":" + (season || "") + ":" + (episode || "");
+  const cached = subsCache.get(key);
+  if (cached && Date.now() - cached.at < SUBS_CACHE_MS) return cached.list;
+  const u = new URL(BASE + "/api/subs");
+  u.searchParams.set("media", season ? "tv" : "movie");
+  if (id) u.searchParams.set("id", String(id));
+  if (imdb) u.searchParams.set("imdb", String(imdb));
+  u.searchParams.set("lang", SUBS_LANGS);
+  if (season) {
+    u.searchParams.set("season", String(season));
+    u.searchParams.set("episode", String(episode));
+  }
+  const headers = {
+    Accept: "application/json", Origin: BASE, Referer: BASE + "/",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
   };
-  const list = (data.subs || []).slice();
-  list.sort((a, b) => rank(a) - rank(b) || (b.downloads || 0) - (a.downloads || 0));
+  let data = null;
+  try {
+    const r = await kino.fetch(u.toString(), { headers: headers, timeoutMs: 3500 });
+    if (!r.ok) {
+      note("subs http " + r.status);
+      return [];
+    }
+    data = await r.json();
+  } catch (e) {
+    note("subs error " + (e && e.code ? e.code : "unknown"));
+    return [];
+  }
+  const list = (data && Array.isArray(data.subs) ? data.subs : []).slice();
+  list.sort(function (a, b) {
+    return subsRank(a && a.language) - subsRank(b && b.language) || (Number(b && b.downloads) || 0) - (Number(a && a.downloads) || 0);
+  });
   const out = [];
-  for (let i = 0; i < list.length && out.length < 15; i += 1) {
+  const seen = {};
+  for (let i = 0; i < list.length && out.length < 8; i += 1) {
     const s = list[i];
-    if (!s.file_id) continue;
+    if (!s || !s.file_id) continue;
+    const file = String(s.file_id);
+    if (seen[file]) continue;
+    seen[file] = true;
     out.push({
-      lang: String(s.language || "").slice(0, 10),
-      url: BASE + "/api/subs/download?file_id=" + encodeURIComponent(s.file_id),
+      lang: String(s.language || "es").slice(0, 16),
+      url: BASE + "/api/subs/download?file_id=" + encodeURIComponent(file),
       format: "vtt",
-      label: String(s.label || s.release || "").slice(0, 60) || undefined
+      label: String(s.label || s.language || "Subtítulo").slice(0, 60) || undefined
     });
   }
+  if (out.length) subsCache.set(key, { at: Date.now(), list: out });
+  note("subs id=" + (id || imdb) + " total=" + out.length);
   return out;
+}
+
+export async function subtitles(query) {
+  const q = query || {};
+  const tv = q.kind === "series";
+  const list = await jrSubs(q.tmdbId || "", tv ? (q.season || 1) : "", tv ? (q.episode || 1) : "", q.imdbId || "");
+  const wanted = q.languages || [];
+  if (!wanted.length) return list;
+  const rank = function (s) {
+    const i = wanted.indexOf(String(s.lang || "").slice(0, 2));
+    return i < 0 ? 99 : i;
+  };
+  return list.slice().sort(function (a, b) { return rank(a) - rank(b); });
 }
 
 export async function liveCategories() {

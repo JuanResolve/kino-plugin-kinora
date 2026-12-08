@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.3";
+const VERSION = "4.7.4";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -1096,10 +1096,17 @@ function activationScreen(s) {
     });
     children.push({
       type: "Form", key: "jr_beta_form", onSubmitted: "jr_beta",
-      children: [{
-        type: "TextField", key: "code",
-        labelText: "Código de un solo uso", labelTextEn: "One-time code"
-      }]
+      children: [
+        {
+          type: "TextField", key: "code",
+          labelText: "Código de un solo uso", labelTextEn: "One-time code"
+        },
+        {
+          type: "ElevatedButton", key: "jr_beta_send",
+          labelText: "Continuar", labelTextEn: "Continue",
+          submit: true
+        }
+      ]
     });
   }
   if (authing) {

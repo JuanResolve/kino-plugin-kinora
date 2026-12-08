@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.6";
+const VERSION = "4.7.7";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -568,6 +568,8 @@ async function bestQuality(url, cookie, timeoutMs) {
       const h = Number(m[2]);
       if (h > best) best = h;
     }
+    const preview = String(text || "").slice(0, 240).replace(/\s+/g, " ");
+    note("master preview=" + JSON.stringify(preview));
     note("master http " + r.status + " quality " + (best ? best + "p" : "unknown"));
     return { ok: true, quality: best ? best + "p" : "" };
   } catch (e) {

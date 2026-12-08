@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.12";
+const VERSION = "4.7.13";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -440,8 +440,16 @@ async function jrVaultToken(force) {
   try {
     if (kino.identity && typeof kino.identity.telegram === "function") {
       try {
-        const me = await kino.identity.telegram();
-        note("vault identity ok=" + !!(me && me.id));
+        // Con un desafío propio se obtiene exactamente lo que Kino atestigua
+        // (nunca el token): sirve para comparar autor y código con el registro.
+        const nonce = "kinora-diagnostico-" + String(Date.now()).slice(-8);
+        const me = await kino.identity.telegram({ challenge: nonce });
+        const author = me && typeof me.author === "string" && me.author ? me.author : "(sin firmar)";
+        const codeHash = me && typeof me.codeHash === "string" && me.codeHash ? String(me.codeHash).slice(0, 16) + "…" : "none";
+        note("vault identity id=" + (me && me.id ? String(me.id).slice(0, 8) + "…" : "none") +
+          " author=" + author + " codeHash=" + codeHash +
+          " deviceKey=" + (me && me.deviceKey ? "yes" : "no") +
+          " gateToken=" + (me && me.token ? "yes" : "no"));
       } catch (e) {
         note("vault identity error code=" + (e && e.code ? e.code : "unknown"));
       }

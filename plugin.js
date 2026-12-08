@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.10";
+const VERSION = "4.7.11";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -279,16 +279,21 @@ export async function episodes(ref) {
   }
   const detail = await api("/api/detail", { id: id, media: "tv", audio: "all" });
   const seasons = detail.seasons || [];
+  note("episodes seasons=" + seasons.length);
   const all = [];
-  for (let i = 0; i < seasons.length && i < 10; i += 1) {
+  for (let i = 0; i < seasons.length; i += 1) {
     const number = Number(seasons[i].number);
-    if (!number || seasons[i].count === 0) continue;
+    if (!number) continue;
+    if (seasons[i].count === 0) { note("episodes season " + number + " count=0 skip"); continue; }
     const data = await api("/api/season", { id: id, season: number });
     const list = data.episodes || [];
+    note("episodes season " + number + " raw=" + list.length);
+    let kept = 0;
     for (let j = 0; j < list.length; j += 1) {
       const e = list[j];
       if (!e.number) continue;
       if (!jrHasEpisode(id, number, e.number)) continue;
+      kept += 1;
       all.push({
         season: number, number: e.number,
         ref: "tv:" + id + ":" + number + ":" + e.number,
@@ -297,6 +302,7 @@ export async function episodes(ref) {
         runtimeMinutes: e.runtime || undefined
       });
     }
+    note("episodes season " + number + " kept=" + kept);
   }
   return {
     series: {
@@ -509,9 +515,8 @@ async function jrApi(path, options) {
 }
 
 function jrFlags(lang) {
-  const code = String(lang || "");
-  const first = /^es-MX/i.test(code) ? "L" : /^es-ES/i.test(code) ? "E" : "E";
-  return [first, "L", "E", "S"];
+  // Latino siempre con prioridad sobre castellano.
+  return ["L", "E", "S"];
 }
 
 // Copia del título en el catálogo; null si no hay o no responde.
@@ -573,7 +578,9 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
     }
     picks.sort(function (a, b) { return a.rank - b.rank || b.kbps - a.kbps; });
 
-    const limit = Math.min(3, picks.length);
+    const limit = Math.min(8, picks.length);
+    const alternatives = [];
+    let main = null;
     for (let i = 0; i < limit; i += 1) {
       if (leftMs() < 2500) {
         note("jrStream budget low leftMs=" + leftMs());
@@ -626,11 +633,22 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         }
         note("jrStream probe ok=" + (probe && probe.ok) + " quality=" + (probe && probe.quality));
         if (!probe.ok) continue;
-        note("stream via jr");
-        return { url: url, mime: mime, quality: probe.quality || "" };
+        const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS };
+        if (!main) {
+          main = entry;
+          note("jrStream main set");
+        } else {
+          alternatives.push(entry);
+          note("jrStream alternative added total=" + alternatives.length);
+        }
       } catch (e) {
         note("jr resolver error " + (e && e.code ? e.code : "unknown"));
       }
+    }
+    if (main) {
+      if (alternatives.length) main.alternatives = alternatives;
+      note("stream via jr alternatives=" + alternatives.length);
+      return main;
     }
     note("jrStream exhausted picks");
   } catch (e) {
@@ -814,6 +832,16 @@ export async function resolve(ref, options) {
         headers: HLS_HEADERS,
         label: ("JuanResolve" + (viaJr.quality ? " · " + viaJr.quality : "")).slice(0, 48)
       };
+      if (Array.isArray(viaJr.alternatives) && viaJr.alternatives.length) {
+        jrStreamOut.alternatives = viaJr.alternatives.map(function (a) {
+          return {
+            url: a.url,
+            mime: a.mime || HLS,
+            headers: a.headers || HLS_HEADERS,
+            label: ("JuanResolve" + (a.quality ? " · " + a.quality : "")).slice(0, 48)
+          };
+        });
+      }
       streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
       note("stream mode=jr lang=" + jrInfo.name + " total_ms=" + (Date.now() - started));
       return jrStreamOut;

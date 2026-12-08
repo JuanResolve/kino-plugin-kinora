@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.15";
+const VERSION = "4.7.16";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -684,6 +684,101 @@ async function jrApi(path, options) {
   return await r.json();
 }
 
+// --- Subtítulos que trae el propio servidor ---
+// El resolutor devuelve las pistas que el hoster publica (`out.subtitles`), y
+// algunos HLS declaran sus WEBVTT en el manifiesto maestro. Se normalizan al
+// formato de Kino y se unen con los de la ficha, sin repetir idioma y etiqueta.
+const SUB_FILE = /\.(vtt|srt)(?:[?#]|$)/i;
+
+function hlsAttrs(line) {
+  const out = {};
+  const s = String(line || "");
+  const at = s.indexOf(":");
+  if (at < 0) return out;
+  const body = s.slice(at + 1);
+  let i = 0;
+  while (i < body.length) {
+    while (i < body.length && (body.charAt(i) === "," || body.charAt(i) === " ")) i += 1;
+    let key = "";
+    while (i < body.length && body.charAt(i) !== "=") { key += body.charAt(i); i += 1; }
+    if (i >= body.length) break;
+    i += 1;
+    let value = "";
+    if (body.charAt(i) === '"') {
+      i += 1;
+      while (i < body.length && body.charAt(i) !== '"') { value += body.charAt(i); i += 1; }
+      i += 1;
+    } else {
+      while (i < body.length && body.charAt(i) !== ",") { value += body.charAt(i); i += 1; }
+    }
+    key = key.trim().toUpperCase();
+    if (key) out[key] = value.trim();
+  }
+  return out;
+}
+
+// Pistas WEBVTT que el manifiesto maestro declara y sirve como archivo suelto
+// (una sola petición). Una lista de segmentos .m3u8 no se toca: bajar cientos
+// de trozos no cabe en el tiempo de `resolve`.
+function hlsSubs(text, baseUrl) {
+  const out = [];
+  const lines = String(text || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line.indexOf("#EXT-X-MEDIA:") !== 0) continue;
+    const attrs = hlsAttrs(line);
+    if (String(attrs.TYPE || "").toUpperCase() !== "SUBTITLES" || !attrs.URI) continue;
+    let url = attrs.URI;
+    try { url = new URL(attrs.URI, baseUrl).toString(); } catch (e) { continue; }
+    if (!/^https:\/\//i.test(url) || !SUB_FILE.test(url)) continue;
+    if (out.some(function (s) { return s.url === url; })) continue;
+    out.push({
+      lang: String(attrs.LANGUAGE || "und").trim().toLowerCase().slice(0, 20) || "und",
+      url: url,
+      format: /\.srt(?:[?#]|$)/i.test(url) ? "srt" : "vtt",
+      label: String(attrs.NAME || "").trim().slice(0, 60) || undefined
+    });
+  }
+  return out;
+}
+
+function providerSubs(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 20; i += 1) {
+    const s = list[i] || {};
+    const url = String(s.url || s.file || "");
+    if (!/^https:\/\//i.test(url) || !SUB_FILE.test(url)) continue;
+    if (out.some(function (t) { return t.url === url; })) continue;
+    const declared = String(s.format || "").toLowerCase();
+    const format = declared === "srt" || declared === "vtt" ? declared : (/\.srt(?:[?#]|$)/i.test(url) ? "srt" : "vtt");
+    const item = {
+      lang: String(s.lang || s.language || "und").trim().toLowerCase().slice(0, 20) || "und",
+      url: url,
+      format: format
+    };
+    const label = String(s.label || "").trim();
+    if (label) item.label = label.slice(0, 60);
+    out.push(item);
+  }
+  return out;
+}
+
+function mergeSubs(first, second) {
+  const out = [];
+  const seen = {};
+  const add = function (s) {
+    if (!s || !s.url) return;
+    const key = String(s.lang || "") + "|" + String(s.label || "");
+    if (seen[key]) return;
+    seen[key] = true;
+    out.push(s);
+  };
+  for (let i = 0; i < first.length && out.length < 30; i += 1) add(first[i]);
+  for (let i = 0; i < second.length && out.length < 30; i += 1) add(second[i]);
+  return out;
+}
+
 // Copia del título en el catálogo; null si no hay o no responde.
 async function jrStream(media, id, season, episode, lang, leftMs) {
   note("jrStream start media=" + media + " id=" + id + " season=" + season + " episode=" + episode + " lang=" + lang);
@@ -792,8 +887,8 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
                   if (h > best) best = h;
                 }
                 const isHls = text.indexOf("#EXT") >= 0;
-                probe = isHls ? { ok: true, quality: best ? best + "p" : "" } : { ok: false, quality: "" };
-                note("master http " + r.status + " quality " + (best ? best + "p" : "unknown"));
+                probe = isHls ? { ok: true, quality: best ? best + "p" : "", subs: hlsSubs(text, url) } : { ok: false, quality: "" };
+                note("master http " + r.status + " quality " + (best ? best + "p" : "unknown") + " hls_subs=" + ((probe.subs && probe.subs.length) || 0));
               }
             }
           } catch (e) {
@@ -806,6 +901,12 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         served += 1;
         // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
         const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS, label: "JuanResolve " + served };
+        // Subtítulos del servidor: los del resolutor y los que declare su HLS.
+        const own = mergeSubs(providerSubs(out && out.subtitles), Array.isArray(probe.subs) ? probe.subs : []);
+        if (own.length) {
+          entry.subtitles = own;
+          note("jrStream server subs=" + own.length);
+        }
         if (!main) {
           main = entry;
           note("jrStream main set");
@@ -1018,11 +1119,13 @@ export async function resolve(ref, options) {
         });
       }
       // Kino carga estos subtítulos al reproducir y los guarda junto a la descarga.
+      // Los del propio servidor van primero: son los de esta copia exacta.
       let subs = [];
       try { subs = await subsTask; } catch (e) { subs = []; }
-      if (subs.length) jrStreamOut.subtitles = subs;
+      const merged = mergeSubs(Array.isArray(viaJr.subtitles) ? viaJr.subtitles : [], Array.isArray(subs) ? subs : []);
+      if (merged.length) jrStreamOut.subtitles = merged;
       streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
-      note("stream mode=jr lang=" + jrInfo.name + " subs=" + subs.length + " total_ms=" + (Date.now() - started));
+      note("stream mode=jr lang=" + jrInfo.name + " subs=" + merged.length + " total_ms=" + (Date.now() - started));
       return jrStreamOut;
     }
   } else {

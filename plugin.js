@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.4";
+const VERSION = "4.7.5";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -114,10 +114,7 @@ async function api(path, params) {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"
   };
-  if ((path === "/api/stream" || path === "/api/tv/play") && mediaChallengeHeader) {
-    headers["X-Kinora-Media"] = mediaChallengeHeader;
-  }
-  const limit = path === "/api/stream" || path === "/api/tv/play" ? 8000 : 12000;
+  const limit = 12000;
   const r = await kino.fetch(u.toString(), { headers: headers, timeoutMs: limit });
   if (!r.ok) note("api " + path + " -> http " + r.status);
   if (r.status === 429) throw kino.error("rate_limited", "Kinora está recibiendo muchas peticiones");
@@ -298,15 +295,6 @@ export async function episodes(ref) {
   };
 }
 
-let mediaChallengeHeader = null;
-let mediaChallengeAt = 0;
-const MEDIA_CHALLENGE_MS = 20 * 60 * 1000;
-
-function mediaCookie() {
-  const value = kino.cookies.get(BASE + "/api/stream", "kinora_media");
-  return value ? "kinora_media=" + value : null;
-}
-
 // Kino no expone crypto.subtle (Web Crypto): usa kino.crypto.hash, disponible en el runtime.
 function sha256Hex(text) {
   try {
@@ -314,74 +302,6 @@ function sha256Hex(text) {
   } catch (e) {
     note("sha256 error " + (e && e.code ? e.code : "unknown"));
     return null;
-  }
-}
-
-// La sesion de media se prepara visitando la portada antes del bootstrap.
-async function mediaVisit() {
-  try {
-    await kino.fetch(BASE + "/", {
-      timeoutMs: 8000,
-      headers: {
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
-        "Referer": BASE + "/",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Upgrade-Insecure-Requests": "1",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-User": "?1"
-      }
-    });
-  } catch (e) {
-    note("visit error " + (e && e.code ? e.code : "unknown"));
-  }
-}
-
-// Prepara la sesión de media que exige Kinora antes de pedir el stream.
-async function mediaBootstrap(force) {
-  if (force) {
-    mediaChallengeHeader = null;
-    mediaChallengeAt = 0;
-  }
-  if (mediaChallengeHeader && Date.now() - mediaChallengeAt < MEDIA_CHALLENGE_MS) return;
-  await mediaVisit();
-  try {
-    const r = await kino.fetch(BASE + "/api/session/bootstrap", {
-      method: "POST",
-      timeoutMs: 8000,
-      headers: {
-        "Accept": "*/*",
-        "Origin": BASE,
-        "Referer": BASE + "/",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin"
-      }
-    });
-    let data = null;
-    try { data = await r.json(); } catch (e) { data = null; }
-    if (data && data.turnstile) {
-      // Verificación de Cloudflare: solo se resuelve en un navegador real.
-      note("bootstrap turnstile required");
-    }
-    if (data && data.challenge) {
-      const h = sha256Hex(data.challenge);
-      if (h) {
-        mediaChallengeHeader = data.challenge + "." + h;
-        mediaChallengeAt = Date.now();
-      }
-      note("bootstrap challenge=" + (data.challenge ? "yes" : "no") + " header=" + (mediaChallengeHeader ? "yes" : "no"));
-    } else {
-      // Sin challenge no hay sesión válida: no se arrastra uno viejo.
-      mediaChallengeHeader = null;
-      note("bootstrap no challenge, status=" + r.status +
-        (data && data.error ? " error=" + data.error : ""));
-    }
-  } catch (e) {
-    note("bootstrap error " + (e && e.code ? e.code : "unknown"));
   }
 }
 
@@ -730,186 +650,10 @@ export async function resolve(ref, options) {
       return jrStreamOut;
     }
   }
-  // La cookie debe leerse antes de pedir el stream.
-  await mediaBootstrap();
-  const cookieBefore = mediaCookie();
-  if (parts[0] === "live") {
-    isLive = true;
-    data = await api("/api/tv/play", { channel: parts.slice(1).join(":") });
-  } else {
-    const media = parts[0] === "tv" ? "tv" : "movie";
-    let preferred = forcedLang;
-    if (!preferred) {
-      const saved = typeof kino.config.get === "function" ? kino.config.get("audioLang") : null;
-      preferred = typeof saved === "string" && saved ? saved : "es-MX";
-    }
-    const queue = langQueue(preferred);
-    const tried = {};
-    let refreshed = false;
-    for (let i = 0; i < queue.length; i += 1) {
-      const lang = queue[i];
-      if (i > 0 && left() < 4000) {
-        note("stream lang deadline preferred=" + preferred + " tried=" + i);
-        break;
-      }
-      tried[lang] = true;
-      params = { id: parts[1], media: media, lang: lang };
-      if (media === "tv" && parts[2] && parts[3]) {
-        params.season = parts[2];
-        params.episode = parts[3];
-      }
-      let attempt = null;
-      try {
-        attempt = await api("/api/stream", params);
-      } catch (e) {
-        const failure = e && e.code ? e.code : "unknown";
-        note("stream request failed lang=" + lang + " error=" + failure);
-        // Solo la sesión de media merece renovarse: un timeout o un 5xx no se
-        // arregla probando los seis idiomas (y agota el tiempo de Kino).
-        if (!refreshed && failure === "auth" && left() > 6000) {
-          refreshed = true;
-          await mediaBootstrap(true);
-          try {
-            attempt = await api("/api/stream", params);
-          } catch (e2) {
-            note("stream refresh failed lang=" + lang + " error=" + (e2 && e2.code ? e2.code : "unknown"));
-          }
-        }
-      }
-      if (!attempt) {
-        // Un 400/5xx de este idioma no invalida los demas: se sigue probando.
-        if (left() > 4000 && i < queue.length - 1) continue;
-        break;
-      }
-      if (attempt.ok && attempt.streams && attempt.streams.length) {
-        const pick = await pickStream(attempt.streams, cookieBefore || mediaCookie(), left() - 1000);
-        if (pick) {
-          data = attempt;
-          chosen = pick;
-          if (lang !== preferred) note("lang fallback preferred=" + preferred + " used=" + lang);
-          break;
-        }
-        note("stream candidates failed lang=" + lang);
-        data = attempt;
-        continue;
-      }
-      data = attempt;
-      note("stream not ok lang=" + lang + " error=" + (attempt.error || "-") +
-        " class=" + (attempt.error_class || "-"));
-      const available = attempt.available_langs || [];
-      if (!available.length) break;
-      // Kinora dice en qué idiomas sí está: se prueban esos antes de seguir
-      // con el orden por defecto.
-      const next = [];
-      for (let j = 0; j < available.length; j += 1) {
-        const code = available[j] && available[j].code;
-        if (code && !tried[code]) next.push(code);
-      }
-      for (let j = i + 1; j < queue.length; j += 1) {
-        if (!tried[queue[j]] && next.indexOf(queue[j]) < 0) next.push(queue[j]);
-      }
-      queue.length = i + 1;
-      for (let j = 0; j < next.length && queue.length < 8; j += 1) queue.push(next[j]);
-    }
-  }
-  if ((!data || !data.ok || !data.streams || !data.streams.length) && params &&
-      left() > 4000) {
-    try {
-      const again = Object.assign({}, params, { nocache: "1" });
-      const second = await api("/api/stream", again);
-      if (second.ok && second.streams && second.streams.length) data = second;
-    } catch (e) {
-      note("stream retry failed error=" + (e && e.code ? e.code : "unknown"));
-    }
-  }
-  if (!chosen && data && data.streams && data.streams.length) {
-    chosen = await pickStream(data.streams, cookieBefore || mediaCookie(), left() - 1000);
-  }
-
-  // Respaldo con el servidor cuando la sesion local no responde.
-  if (!chosen && params && left() > 4000) {
-    const server = proxyBase();
-    const key = credential();
-    if (server && key) {
-      const qp = new URLSearchParams();
-      qp.set("id", params.id);
-      qp.set("media", params.media);
-      qp.set("lang", params.lang);
-      if (params.season) qp.set("season", params.season);
-      if (params.episode) qp.set("episode", params.episode);
-      try {
-        const r = await kino.fetch(server + "/stream?" + qp.toString() +
-          "&t=" + encodeURIComponent(key), {
-          headers: { Accept: "application/json" },
-          timeoutMs: Math.max(1200, Math.min(3000, left() - 1500))
-        });
-        if (r.ok) {
-          const d = await r.json();
-          if (d && d.ok && d.url) {
-            const kind = /\.mp4(\?|$)/i.test(d.url) ? MP4 : HLS;
-            const pick = kind === MP4
-              ? await probeMedia(d.url, MP4, Math.max(1500, Math.min(3500, left() - 500)))
-              : await bestQuality(d.url, null, Math.max(1500, Math.min(3500, left() - 500)));
-            if (pick.ok) {
-              chosen = { url: d.url, mime: kind, quality: pick.quality };
-              data = { ok: true, lang: d.lang, available_langs: d.available_langs || [] };
-              note("stream via server");
-            }
-          }
-        }
-      } catch (e) {
-        note("server stream error " + (e && e.code ? e.code : "unknown"));
-      }
-    }
-  }
-
-  if (!chosen) {
-    throw kino.error("not_found", "Kinora no tiene video disponible para este título");
-  }
-
-  const cookie = cookieBefore || mediaCookie();
-  const url = chosen.url;
-  const quality = chosen.quality || "";
-  const info = langInfo((data && data.lang) || forcedLang || "es-MX");
-  const hostCookie = url.indexOf(BASE + "/") === 0 ? cookie : null;
-  note("resolve ref=" + base + " worker=" + (proxyBase() ? "yes" : "no") +
-    " cookie=" + (cookie ? "yes" : "no") + " api_ms=" + (Date.now() - started));
-  const stream = {
-    url: url,
-    mime: chosen.mime || HLS,
-    expiresInSeconds: 7200,
-    label: (info.flag + " " + info.name + (quality ? " · " + quality : "")).slice(0, 48)
-  };
-  if (hostCookie && !chosen.viaServer) stream.headers = { Cookie: hostCookie };
-
-  if (!isLive && !plain && data && data.available_langs && data.available_langs.length > 1) {
-    const alternatives = [];
-    const used = data.lang || forcedLang || "es-MX";
-    for (let i = 0; i < data.available_langs.length && alternatives.length < 4; i += 1) {
-      const code = data.available_langs[i].code;
-      if (!code || code === used) continue;
-      const li = langInfo(code);
-      alternatives.push({
-        label: (li.flag + " " + li.name + (quality ? " · " + quality : "")).slice(0, 48),
-        ref: (base + "|lang=" + encodeURIComponent(code) + "|plain").slice(0, 512)
-      });
-    }
-    if (alternatives.length) stream.alternatives = alternatives;
-  }
-
-  // Sin proxy, la firma por petición mantiene la cookie en el reproductor.
-  if (hostCookie && !chosen.viaServer) {
-    stream.signing = "request";
-    stream.signContext = JSON.stringify({ c: hostCookie });
-  }
-  if (!isLive) streamCache.set(base, { at: Date.now(), stream: stream });
-  note("stream mode=" + (chosen.viaServer ? "server" : (hostCookie ? "signed" : "direct")) +
-    " host=" + (function () { try { return new URL(url).host; } catch (e) { return "?"; } })() +
-    " dubs=" + ((stream.alternatives || []).length) +
-    " signing=" + (stream.signing ? "yes" : "no") +
-    " total_ms=" + (Date.now() - started));
-  return stream;
+  // Solo JuanResolve: sin camino de Kinora.
+  throw kino.error("not_found", "JuanResolve no tiene video disponible para este título");
 }
+
 
 // Firma las peticiones del reproductor con la cookie que llegue en el contexto.
 export async function sign(arg) {
@@ -1026,35 +770,8 @@ function compactRows(rows) {
 }
 
 async function heroLangs(hero) {
-  if (!hero) return [];
-  await mediaBootstrap();
-  try {
-    const parts = String(hero.ref).split(":");
-    const media = parts[0] === "tv" ? "tv" : "movie";
-    const queue = langQueue("es-MX").slice(0, 3);
-    let data = null;
-    for (let i = 0; i < queue.length && !data; i += 1) {
-      try {
-        const attempt = await api("/api/stream", { id: parts[1], media: media, lang: queue[i] });
-        if (attempt && attempt.ok && attempt.streams && attempt.streams.length) data = attempt;
-      } catch (e) { /* siguiente idioma */ }
-    }
-    const out = [];
-    const list = data ? (data.available_langs || []) : [];
-    for (let i = 0; i < list.length && out.length < 5; i += 1) {
-      const code = list[i].code;
-      if (!code) continue;
-      const li = langInfo(code);
-      out.push({
-        code: code,
-        label: li.flag + " " + li.name,
-        ref: (hero.ref + "|lang=" + encodeURIComponent(code) + "|plain").slice(0, 512)
-      });
-    }
-    return out;
-  } catch (e) {
-    return [];
-  }
+  // Sin camino de Kinora: no se consultan idiomas disponibles.
+  return [];
 }
 
 function activationScreen(s) {

@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.16";
+const VERSION = "4.7.17";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -174,9 +174,94 @@ function toItem(x, forcedMedia, compact, forcedLang) {
   return item;
 }
 
+// ---- Búsqueda y ficha en el catálogo completo de JuanResolve ----
+// Cada parte del catálogo trae `meta`: { "<tmdb>": [título, año, "s"|"m", póster, fondo] }.
+// Así la búsqueda y la ficha salen del catálogo completo, no de Kinora.
+function foldText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[áàäâã]/g, "a").replace(/[éèëê]/g, "e").replace(/[íìïî]/g, "i")
+    .replace(/[óòöôõ]/g, "o").replace(/[úùüû]/g, "u").replace(/ñ/g, "n")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function jrDoc(n) {
+  try { return JSON.parse(kino.storage.get(JR_PART + n) || "null"); } catch (e) { return null; }
+}
+
+function jrMetaRow(id) {
+  if (!jrReady()) return null;
+  try {
+    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    const part = index[String(id)];
+    if (part === undefined) return null;
+    const doc = jrDoc(part);
+    const row = doc && doc.meta ? doc.meta[String(id)] : null;
+    return Array.isArray(row) && row.length ? row : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function jrItem(id, row) {
+  const kind = row[2] === "s" ? "series" : "movie";
+  const item = {
+    id: String(id),
+    ref: (kind === "series" ? "tv" : "movie") + ":" + String(id),
+    title: String(row[0] || ""),
+    kind: kind,
+    ids: { tmdb: Number(id) }
+  };
+  if (row[1]) item.year = String(row[1]);
+  if (row[3]) item.poster = String(row[3]);
+  if (row[4]) item.backdrop = String(row[4]);
+  return item;
+}
+
+function jrSearchLocal(q, type) {
+  const meta = jrMeta();
+  if (!meta || !meta.version || meta.done < meta.parts) return null;
+  const total = Number(meta.parts) || 0;
+  const tokens = foldText(q).split(" ").filter(function (t) { return t; });
+  const needle = tokens.join(" ");
+  const found = [];
+  let hasMeta = false;
+  for (let n = 0; n < total && found.length < 200; n += 1) {
+    const doc = jrDoc(n);
+    const map = doc && doc.meta;
+    if (!map) continue;
+    hasMeta = true;
+    for (const key in map) {
+      if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+      const row = map[key];
+      if (!Array.isArray(row) || !row[0]) continue;
+      const kind = row[2] === "s" ? "series" : "movie";
+      if (type === "tv" && kind !== "series") continue;
+      if (type === "movie" && kind !== "movie") continue;
+      const hay = foldText(row[0]);
+      let match = true;
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (hay.indexOf(tokens[i]) < 0) { match = false; break; }
+      }
+      if (!match) continue;
+      const score = hay === needle ? 0 : hay.indexOf(needle) === 0 ? 1 : 2;
+      found.push({ score: score, item: jrItem(key, row), at: found.length });
+    }
+  }
+  if (!hasMeta) return null;
+  found.sort(function (a, b) { return a.score - b.score || a.at - b.at; });
+  const items = [];
+  for (let i = 0; i < found.length && items.length < 60; i += 1) items.push(found[i].item);
+  note("search jr q=" + q + " tokens=" + tokens.length + " items=" + items.length);
+  return { items: items };
+}
+
 export async function search(query) {
   const type = query.type === "series" ? "tv" : query.type === "movie" ? "movie" : "all";
   note("search q=" + (query && query.q) + " type=" + type);
+  const local = jrSearchLocal(query && query.q, type);
+  if (local) return local;
+  note("search jr no metadata -> Kinora");
   const data = await api("/api/search", {
     q: query.q, type: type, audio: "all", batch: 1, cursor: query.cursor
   });
@@ -189,6 +274,20 @@ export async function search(query) {
   }
   note("search filtered items=" + items.length);
   return { items: items, next: data.next_cursor || undefined };
+}
+
+// Kino pide la ficha de una película desde su página de título.
+export async function details(ref) {
+  const parts = String(ref || "").split(":");
+  if (parts.length < 2) return null;
+  const id = String(parts[1] || "");
+  const row = jrMetaRow(id);
+  if (!row) { note("details id=" + id + " not in catalog"); return null; }
+  const item = jrItem(id, row);
+  return {
+    title: item.title, poster: item.poster, backdrop: item.backdrop,
+    year: item.year, ids: item.ids
+  };
 }
 
 export async function home() {
@@ -273,6 +372,7 @@ export async function browse(ref, cursor) {
   return { items: items, next: data.next_cursor || undefined };
 }
 
+// Los episodios salen del catálogo completo de JuanResolve: solo los que tienen copia.
 export async function episodes(ref) {
   note("episodes ref=" + ref);
   const parts = String(ref || "").split(":");
@@ -281,45 +381,45 @@ export async function episodes(ref) {
     return { episodes: [] };
   }
   const id = parts[1];
-  if (!jrHasTitle(id)) {
+  if (!jrReady()) {
+    note("episodes catalog not ready id=" + id);
+    return { episodes: [] };
+  }
+  const row = jrMetaRow(id);
+  let list = null;
+  try {
+    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    const part = index[String(id)];
+    if (part !== undefined) {
+      const doc = jrDoc(part);
+      list = doc && doc.titles ? doc.titles[String(id)] : null;
+    }
+  } catch (e) { list = null; }
+  if (!Array.isArray(list) || !list.length) {
     note("episodes id not available id=" + id);
     return { episodes: [] };
   }
-  const detail = await api("/api/detail", { id: id, media: "tv", audio: "all" });
-  const seasons = detail.seasons || [];
-  note("episodes seasons=" + seasons.length);
   const all = [];
-  for (let i = 0; i < seasons.length; i += 1) {
-    const number = Number(seasons[i].number);
-    if (!number) continue;
-    if (seasons[i].count === 0) { note("episodes season " + number + " count=0 skip"); continue; }
-    const data = await api("/api/season", { id: id, season: number });
-    const list = data.episodes || [];
-    note("episodes season " + number + " raw=" + list.length);
-    let kept = 0;
-    for (let j = 0; j < list.length; j += 1) {
-      const e = list[j];
-      if (!e.number) continue;
-      if (!jrHasEpisode(id, number, e.number)) continue;
-      kept += 1;
-      all.push({
-        season: number, number: e.number,
-        ref: "tv:" + id + ":" + number + ":" + e.number,
-        title: e.name || undefined, overview: e.overview || undefined,
-        still: e.still || undefined, airDate: e.air_date || undefined,
-        runtimeMinutes: e.runtime || undefined
-      });
-    }
-    note("episodes season " + number + " kept=" + kept);
+  const seen = {};
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (!entry || entry[3] == null || entry[4] == null) continue;
+    const season = Number(entry[3]);
+    const number = Number(entry[4]);
+    if (!season || !number) continue;
+    const key = season + "." + number;
+    if (seen[key]) continue;
+    seen[key] = true;
+    all.push({ season: season, number: number, ref: "tv:" + id + ":" + season + ":" + number });
   }
+  all.sort(function (a, b) { return a.season - b.season || a.number - b.number; });
+  note("episodes jr id=" + id + " total=" + all.length);
+  const info = row ? jrItem(id, row) : null;
   return {
-    series: {
-      title: detail.title || undefined, poster: detail.poster || undefined,
-      backdrop: detail.backdrop || undefined, overview: detail.overview || undefined,
-      year: detail.year || undefined,
-      rating: typeof detail.rating === "number" && detail.rating > 0 ? detail.rating : undefined,
-      genres: detail.genres || undefined, ids: { tmdb: Number(id) }
-    },
+    series: info ? {
+      title: info.title, poster: info.poster, backdrop: info.backdrop,
+      year: info.year, ids: info.ids
+    } : undefined,
     episodes: all
   };
 }
@@ -2027,7 +2127,7 @@ export async function screenEvent(ev) {
       for (let i = 0; i < list.length && items.length < 24; i += 1) items.push(compact(list[i]));
       return { state: { query: q, searchItems: items } };
     } catch (e) {
-      return { state: { query: q, searchItems: [] }, toast: "No se pudo buscar en Kinora" };
+      return { state: { query: q, searchItems: [] }, toast: "No se pudo buscar en el catálogo" };
     }
   }
 

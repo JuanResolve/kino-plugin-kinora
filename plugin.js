@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.11";
+const VERSION = "4.7.12";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -15,6 +15,11 @@ const JR_TOKEN = "jr.token";
 const JR_META = "jr.meta";
 const JR_INDEX = "jr.index";
 const JR_PART = "jr.part.";
+const JR_VAULT_CACHE = "jr.vault.token";
+const JR_VAULT_AT = "jr.vault.at";
+const JR_VAULT_ERR = "jr.vault.err";
+const JR_VAULT_TTL = 3600000;
+const JR_TOKEN_RE = /^jr_[0-9a-f]{64}$/;
 const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAACACAYAAACV4htIAAADDUlEQVR42u3dsQ2AMBAEwXvjyAVQA/1XSAMEBMjC1kwJDlf3UOO8AgAAAOyteQIAAAAQAAAAAIAN9CTlGQAAACAWAAAAAIAAAAAAAMQJAAAAACAAAAAAAAIAAAAAEN8AAAAAAPJmASACAAAAgBMAAAAAQAAAAAAABAAAAADANwAAAAAACwAAAADAAgAAAACwAAAAAAAsAAAAAEAAAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAJ4CwOEZAAAAwAIAAAAAEAAAAAAAJwAAAACABQAAAABgAQAAAAAIAAAAAIATAAAAAMACAAAAAAQAAAAAQAAAAAAABAAAAABAAAAAAAAEAAAAAEAAAAAAAAQAAAAAQAAAAAAAAQAAAAAQAAAAAAABAAAAAPhtAOieAQAAACwAAAAAAAEAAAAAEAAAAAAA3wAAAAAALAAAAAAAAQAAAABwAgAAAABYAAAAAIAAAAAAADgBAAAAACwAAAAAAAEAAAAAcAIAAAAAWAAAAAAAAgAAAADgBAAAAAAsAAAAAAABAAAAAHACAAAAAFgAAAAAAAIAAAAAIAAAAAAAvgEAAAAAWAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAAIAAAAAAAAIAAAAAIAAAAAAASwWA5hkAAADAAgAAAAAQAAAAAAAnAAAAAIAFAAAAAGABAAAAAFgAAAAAABYAAAAAgAAAAAAATgAAAAAACwAAAABAAAAAAAAEAAAAAEAAAAAAAD4PAOUZAAAAwAIAAAAAEAAAAAAAAQAAAADwDQAAAABAAAAAAACcAAAAAAAWAAAAAIAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAAz+QUgAAAAxAIAAAAAiAUAAAAAEAsAAAAAIBYAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAAAAAIAAAAAIAAAAAAAAgAAAAAgAAAAAAACAAAAACAAAAAAAAIAAAAACAAAAACAAAAAAAAs6QYVOgMZXSlHBQAAAABJRU5ErkJggg==";
 const RANK_ART = [
   { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEUAAACgCAMAAABt2lEqAAAAYFBMVEUff/+Irf9/f/9ggr1/v/+Isv+ZzP8JFSgAAACHs/4ABBGCrvmSwv9BW4iFsf9/qv9jhcI7VH1YeLGFsf+Fsf+Fsf+GtP8zSnA9V4IAAP9tktBmmf////8A//+Frv+GtP+ZO3AMAAAAIHRSTlMDJwL5BFoF6wD+6P7/88oG+fL3sDSJePLzAfoFAQFYG4RG19sAAAERSURBVHja7drNboJAFIbhsbb1DIxYfgYVsd7/XUoaiFqGlDOwafK+e56csJrFZ0SkKm18ZdUJRi7eLqu+iDnXbqHi6rOp7PI2pv8naVz9vzHDWXH1X/8oqS2Op1zf6VjY9KG4PIkrd8/KPtnFlOxRUFBQUFBQ/okSfDMoFWubYtyM+34p47eUdY1C8VPvOvulUKbfmBpF6lUU+VhDaeXmy+ylmFuurbx0kCxCkav5PDwXp8gqt6CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCsrGwVK71ppflzRfhYDIaUcvaicVgvjpV38bPXlcOScqy0ssl0q84qoMibfGsXpgGlm8BqGN+tXSXczWeK5e0dFYZqUkmzGdEAAAAASUVORK5CYII=", w: 69 },
@@ -353,24 +358,135 @@ function jrToken() {
   }
 }
 
-// Lee el secreto de la bóveda si está disponible. Si no, devuelve "" y la
-// pantalla ofrece un código de un solo uso.
-async function jrVaultToken() {
-  note("jrVaultToken start vaultType=" + (typeof kino.vault));
+// Busca el token dentro del secreto sin importar su forma: cadena suelta,
+// objeto con cualquier nombre de campo, listas o un nivel anidado.
+function jrVaultFind(value, depth) {
+  if (depth > 3 || value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    const text = value.trim();
+    return JR_TOKEN_RE.test(text) ? text : "";
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = jrVaultFind(value[i], depth + 1);
+      if (hit) return hit;
+    }
+    return "";
+  }
+  if (typeof value !== "object") return "";
+  const preferred = ["jrToken", "jr_token", "juanresolve", "token", "accessToken", "access_token", "secret", "value", "key"];
+  for (let i = 0; i < preferred.length; i += 1) {
+    const key = preferred[i];
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      const hit = jrVaultFind(value[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i += 1) {
+    const hit = jrVaultFind(value[keys[i]], depth + 1);
+    if (hit) return hit;
+  }
+  return "";
+}
+
+function jrVaultStoreError(code) {
+  try { kino.storage.set(JR_VAULT_ERR, String(code || "unavailable")); } catch (e) { /* sin espacio */ }
+}
+
+function jrVaultLastError() {
   try {
-    if (typeof kino.vault !== "object" || !kino.vault) {
-      note("jrVaultToken no vault object");
+    const code = kino.storage.get(JR_VAULT_ERR);
+    return typeof code === "string" && code ? code : "unavailable";
+  } catch (e) {
+    return "unavailable";
+  }
+}
+
+// Motivos visibles, sin nombres internos ni valores del secreto.
+function jrVaultMessage(code) {
+  if (code === "not_member") return "Tu cuenta no está en el grupo de KinoTV. Únete al grupo y vuelve a intentarlo.";
+  if (code === "not_found" || code === "empty" || code === "no_secret" || code === "no_token") {
+    return "Tu cuenta todavía no tiene acceso a JuanResolve. Pide un código de un solo uso al dev.";
+  }
+  if (code === "token_invalid" || code === "token_revoked" || code === "invalid_token" || code === "unauthorized" || code === "auth") {
+    return "Tu acceso a JuanResolve ya no es válido. Pide un código de un solo uso al dev.";
+  }
+  if (code === "permission_denied") return "Falta el permiso de identidad. Actívalo en Ajustes › Plugins.";
+  if (code === "rate_limited") return "Demasiados intentos. Espera un momento.";
+  if (code === "not_available" || code === "unavailable") return "No pudimos conectar con la activación. Inténtalo de nuevo.";
+  return "No se pudo activar. Inténtalo de nuevo.";
+}
+
+// Lee el token de la bóveda (cap. identity + vault, apiVersion 28). Igual que
+// en el resto de plugins con bóveda: primero identifica a la persona y luego
+// pide el secreto; si falla se guarda el motivo y la pantalla ofrece reintentar
+// y el código de un solo uso. Cachea el token ~1 h para no gastar la cuota.
+async function jrVaultToken(force) {
+  if (!force) {
+    try {
+      const at = Number(kino.storage.get(JR_VAULT_AT)) || 0;
+      const saved = kino.storage.get(JR_VAULT_CACHE);
+      if (typeof saved === "string" && JR_TOKEN_RE.test(saved) && Date.now() - at < JR_VAULT_TTL) {
+        note("vault cache hit age=" + Math.round((Date.now() - at) / 1000) + "s");
+        return saved;
+      }
+      note("vault cache miss");
+    } catch (e) {
+      note("vault cache read error");
+    }
+  }
+  note("vault start force=" + !!force + " vaultType=" + (typeof kino.vault));
+  try {
+    if (kino.identity && typeof kino.identity.telegram === "function") {
+      try {
+        const me = await kino.identity.telegram();
+        note("vault identity ok=" + !!(me && me.id));
+      } catch (e) {
+        note("vault identity error code=" + (e && e.code ? e.code : "unknown"));
+      }
+    } else {
+      note("vault identity unavailable");
+    }
+  } catch (e) {
+    note("vault identity call error");
+  }
+  if (typeof kino.vault !== "object" || !kino.vault) {
+    note("vault no object");
+    jrVaultStoreError("not_available");
+    return "";
+  }
+  try {
+    note("vault get");
+    const secret = await kino.vault.get();
+    let shape = "null";
+    try {
+      shape = secret === null || secret === undefined ? "null" : typeof secret;
+    } catch (e) { shape = "?"; }
+    let keys = "";
+    try {
+      if (secret && typeof secret === "object") keys = Object.keys(secret).join(",");
+    } catch (e) { keys = "?"; }
+    const token = jrVaultFind(secret, 0);
+    note("vault got type=" + shape + " keys=" + (keys || "none") + " token=" + (token ? "yes" : "no") + " len=" + token.length);
+    if (!token) {
+      note("vault secret empty");
+      jrVaultStoreError(secret ? "empty" : "not_found");
       return "";
     }
-    note("jrVaultToken calling get");
-    const secret = await kino.vault.get();
-    note("jrVaultToken got secret keys=" + (secret ? Object.keys(secret).join(",") : "none"));
-    const raw = secret && (secret.jrToken || secret.juanresolve || secret.token);
-    const out = typeof raw === "string" ? raw.trim() : "";
-    note("jrVaultToken result present=" + (out ? "yes" : "no") + " len=" + out.length);
-    return out;
+    try {
+      kino.storage.set(JR_VAULT_CACHE, token);
+      kino.storage.set(JR_VAULT_AT, String(Date.now()));
+      kino.storage.remove(JR_VAULT_ERR);
+    } catch (e) {
+      note("vault cache write error");
+    }
+    note("vault ok");
+    return token;
   } catch (e) {
-    note("jrVaultToken error code=" + (e && e.code ? e.code : "unknown") + " msg=" + (e && e.message ? e.message : ""));
+    const code = e && e.code ? e.code : "unavailable";
+    note("vault error code=" + code + " msg=" + (e && e.message ? e.message : ""));
+    jrVaultStoreError(code);
     return "";
   }
 }
@@ -982,6 +1098,7 @@ function activationScreen(s) {
   const complete = phase === "complete";
   const downloading = phase === "download" || (!phase && !!(meta && meta.version && meta.done < meta.parts));
   const maintenance = phase === "maintenance";
+  const locked = phase === "locked";
   const total = (meta && meta.totalBytes) || 0;
   const done = (meta && meta.bytes) || 0;
   const percent = complete ? 100 : downloading && total > 0 ? Math.max(0, Math.min(100, Math.floor((done / total) * 100))) : 0;
@@ -1026,6 +1143,36 @@ function activationScreen(s) {
       ]
     });
   }
+  if (locked) {
+    children.push({
+      type: "Text", key: "jr_act_error", text: String(error || "No se pudo activar. Inténtalo de nuevo."),
+      color: "error", textAlign: "center"
+    });
+    children.push({
+      type: "ElevatedButton", key: "jr_act_retry", labelText: "Reintentar", labelTextEn: "Retry",
+      onPressed: { event: "jr_activate" }
+    });
+    children.push({
+      type: "Text", key: "jr_act_beta_hint",
+      text: "También puedes continuar con un código de un solo uso",
+      textEn: "You can also continue with a one-time code",
+      textAlign: "center", color: "secondary"
+    });
+    children.push({
+      type: "Form", key: "jr_beta_form", onSubmitted: "jr_beta",
+      children: [
+        {
+          type: "TextField", key: "code",
+          labelText: "Código de un solo uso", labelTextEn: "One-time code"
+        },
+        {
+          type: "ElevatedButton", key: "jr_beta_send",
+          labelText: "Continuar", labelTextEn: "Continue",
+          submit: true
+        }
+      ]
+    });
+  }
   if (authing) {
     children.push({
       type: "LinearProgressIndicator", key: "jr_act_progress", value: authPercent / 100,
@@ -1038,7 +1185,7 @@ function activationScreen(s) {
       labelText: "Descargando catálogo desde JuanResolve… " + percent + "%",
       labelTextEn: "Downloading catalogue from JuanResolve… " + percent + "%"
     });
-  } else if (!maintenance) {
+  } else if (!maintenance && !locked) {
     children.push({
       type: "Text", key: "jr_act_donate_note",
       text: "Hostear y mantener todo funcionando cuesta tiempo y dinero, apoya al desarrollador con una donación.",
@@ -1054,7 +1201,7 @@ function activationScreen(s) {
       onPressed: { event: "jr_activate" }
     });
   }
-  if (error) {
+  if (error && !locked) {
     children.push({
       type: "Text", key: "jr_act_error", text: String(error),
       color: "error", textAlign: "center"
@@ -1345,15 +1492,26 @@ export async function screen(ctx) {
   if (s.jrPhase || !jrToken() || !jrReady()) {
     if (s.jrPhase || s.jrChecked) return activationScreen(s);
     // Primera entrada sin activar: comprueba la bóveda automáticamente.
-    const token = await jrVaultToken();
-    if (/^jr_[0-9a-f]{64}$/.test(token)) {
+    const token = await jrVaultToken(false);
+    if (JR_TOKEN_RE.test(token)) {
       try {
         return activationScreen(Object.assign({}, s, await jrStart(token), { jrChecked: true }));
       } catch (e) {
-        note("jr auto " + (e && e.code ? e.code : "unknown"));
+        const code = e && e.code ? e.code : "unavailable";
+        note("jr auto " + code);
+        if (code === "no_catalog") {
+          return activationScreen(Object.assign({}, s, { jrChecked: true, jrPhase: "maintenance" }));
+        }
+        return activationScreen(Object.assign({}, s, {
+          jrChecked: true, jrPhase: "locked", error: jrVaultMessage(code)
+        }));
       }
     }
-    return activationScreen(Object.assign({}, s, { jrChecked: true, jrPhase: "maintenance" }));
+    const reason = jrVaultLastError();
+    note("jr auto locked reason=" + reason);
+    return activationScreen(Object.assign({}, s, {
+      jrChecked: true, jrPhase: "locked", error: jrVaultMessage(reason)
+    }));
   }
   const tv = !!ctx && ctx.device === "tv";
   let active = "inicio";
@@ -1478,15 +1636,21 @@ export async function screenEvent(ev) {
     try { value = JSON.parse(value); } catch (e) { /* se deja como texto */ }
   }
 
-  // Reintento manual: vuelve a mirar la bóveda y, si hay secreto, activa.
+  // Reintento manual: vuelve a leer la bóveda (sin caché) y activa.
   if (name === "jr_activate") {
+    const token = await jrVaultToken(true);
+    if (!JR_TOKEN_RE.test(token)) {
+      const reason = jrVaultLastError();
+      note("jr activate locked reason=" + reason);
+      return { state: { jrPhase: "locked", jrChecked: true, error: jrVaultMessage(reason) } };
+    }
     try {
-      const token = await jrVaultToken();
-      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_secret" };
       return { state: await jrStart(token) };
     } catch (e) {
-      note("jr activate " + (e && e.code ? e.code : "unknown"));
-      return { state: { jrPhase: "maintenance", jrChecked: true, error: null } };
+      const code = e && e.code ? e.code : "unavailable";
+      note("jr activate start " + code);
+      if (code === "no_catalog") return { state: { jrPhase: "maintenance", jrChecked: true, error: null } };
+      return { state: { jrPhase: "locked", jrChecked: true, error: jrVaultMessage(code) } };
     }
   }
 
@@ -1558,8 +1722,8 @@ export async function screenEvent(ev) {
     try {
       if (typeof kino.sleep === "function") await kino.sleep(3000);
       if (typeof kino.vault !== "object") throw { code: "not_available" };
-      const token = await jrVaultToken();
-      if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "not_found" };
+      const token = await jrVaultToken(true);
+      if (!JR_TOKEN_RE.test(token)) throw { code: jrVaultLastError() };
       kino.storage.set(CREDENTIAL_KEY, token);
       return {
         state: { error: null, tab: "inicio" },
@@ -1569,11 +1733,7 @@ export async function screenEvent(ev) {
       };
     } catch (err) {
       const code = err && err.code;
-      const msg = code === "not_member" ? "No pudimos conectarte con el servicio de Kinora. Inténtalo de nuevo." :
-        code === "not_found" ? "El servicio de Kinora no está disponible ahora mismo." :
-        code === "rate_limited" ? "Demasiados intentos. Espera un momento." :
-        code === "not_available" ? "No pudimos conectar con el servidor de Kinora. Inténtalo de nuevo." :
-        "No se pudo activar. Inténtalo de nuevo.";
+      const msg = jrVaultMessage(code);
       return {
         state: { error: msg },
         ui: [{ hide: "kinora_act_progress" }, { show: "kinora_activate_btn" }]

@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.8";
+const VERSION = "4.7.9";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -174,7 +174,7 @@ export async function search(query) {
   const results = data.results || [];
   const items = [];
   for (let i = 0; i < results.length; i += 1) {
-    if (released(results[i])) items.push(toItem(results[i]));
+    if (released(results[i]) && jrHasTitle(results[i].id)) items.push(toItem(results[i]));
   }
   return { items: items, next: data.next_cursor || undefined };
 }
@@ -189,7 +189,7 @@ export async function home() {
       const list = row.items || [];
       for (let j = 0; j < list.length && items.length < 60; j += 1) {
         const entry = list[j];
-        if (released(entry)) items.push(toItem(entry, undefined, false, entry.audioLang));
+        if (released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, undefined, false, entry.audioLang));
       }
       if (!items.length) continue;
       rows.push({
@@ -206,7 +206,7 @@ export async function home() {
   if (hero.length) {
     const items = [];
     for (let i = 0; i < hero.length && items.length < 20; i += 1) {
-      if (released(hero[i])) items.push(toItem(hero[i]));
+      if (released(hero[i]) && jrHasTitle(hero[i].id)) items.push(toItem(hero[i]));
     }
     if (items.length) rows.push({ id: "destacados", title: "Destacados", items: items, genre: "peliculas" });
   }
@@ -218,7 +218,7 @@ export async function home() {
     const items = [];
     const list = row.items || [];
     for (let j = 0; j < list.length && items.length < 60; j += 1) {
-      if (released(list[j])) items.push(toItem(list[j], media));
+      if (released(list[j]) && jrHasTitle(list[j].id)) items.push(toItem(list[j], media));
     }
     if (!items.length) continue;
     rows.push({
@@ -243,7 +243,7 @@ export async function browse(ref, cursor) {
       const list = row.items || [];
       for (let j = 0; j < list.length; j += 1) {
         const entry = list[j];
-        if (released(entry)) items.push(toItem(entry, media, false, entry.audioLang));
+        if (released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, media, false, entry.audioLang));
       }
       if (items.length) return { items: items };
     }
@@ -254,7 +254,7 @@ export async function browse(ref, cursor) {
   const list = data.items || [];
   const items = [];
   for (let i = 0; i < list.length; i += 1) {
-    if (released(list[i])) items.push(toItem(list[i], media));
+    if (released(list[i]) && jrHasTitle(list[i].id)) items.push(toItem(list[i], media));
   }
   return { items: items, next: data.next_cursor || undefined };
 }
@@ -263,6 +263,7 @@ export async function episodes(ref) {
   const parts = String(ref || "").split(":");
   if (parts[0] !== "tv" || !parts[1]) return { episodes: [] };
   const id = parts[1];
+  if (!jrHasTitle(id)) return { episodes: [] };
   const detail = await api("/api/detail", { id: id, media: "tv", audio: "all" });
   const seasons = detail.seasons || [];
   const all = [];
@@ -274,6 +275,7 @@ export async function episodes(ref) {
     for (let j = 0; j < list.length; j += 1) {
       const e = list[j];
       if (!e.number) continue;
+      if (!jrHasEpisode(id, number, e.number)) continue;
       all.push({
         season: number, number: e.number,
         ref: "tv:" + id + ":" + number + ":" + e.number,
@@ -392,6 +394,38 @@ function jrSaveMeta(meta) {
 function jrReady() {
   const meta = jrMeta();
   return !!(meta && meta.version && meta.done >= meta.parts);
+}
+
+// Indica si un título (por id TMDB) está en el catálogo de JuanResolve.
+// Mientras el catálogo no esté listo, no se filtra (se conserva todo).
+function jrHasTitle(id) {
+  if (!jrReady()) return true;
+  try {
+    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    return Object.prototype.hasOwnProperty.call(index, String(id));
+  } catch (e) {
+    return true;
+  }
+}
+
+// Indica si un episodio concreto está en el catálogo de JuanResolve.
+function jrHasEpisode(id, season, episode) {
+  if (!jrReady()) return true;
+  try {
+    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    const part = index[String(id)];
+    if (part === undefined) return false;
+    const doc = JSON.parse(kino.storage.get(JR_PART + part) || "null");
+    const list = doc && doc.titles ? doc.titles[String(id)] : null;
+    if (!Array.isArray(list) || !list.length) return false;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      if (entry && String(entry[3]) === String(season) && String(entry[4]) === String(episode)) return true;
+    }
+    return false;
+  } catch (e) {
+    return true;
+  }
 }
 
 async function jrApi(path, options) {

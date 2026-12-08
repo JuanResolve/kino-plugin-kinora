@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.19";
+const VERSION = "4.7.20";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -21,6 +21,7 @@ const JR_VAULT_AT = "jr.vault.at";
 const JR_VAULT_ERR = "jr.vault.err";
 const JR_VAULT_TTL = 3600000;
 const JR_TOKEN_RE = /^jr_[0-9a-f]{64}$/;
+const JR_WORKER_RE = /^[0-9a-f]{64}$/;
 const VAULT = "https://secrets.kinoverse.app";
 const VAULT_REPO = "juanresolve/kino-plugin-kinora";
 const VAULT_PLUGIN = "kinora";
@@ -552,6 +553,43 @@ function jrVaultFind(value, depth) {
   return "";
 }
 
+// Token del worker de Kinora dentro del mismo secreto (campo "kinora").
+function jrVaultKinora(value, depth) {
+  if (depth > 3 || value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    const text = value.trim();
+    return JR_WORKER_RE.test(text) ? text : "";
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = jrVaultKinora(value[i], depth + 1);
+      if (hit) return hit;
+    }
+    return "";
+  }
+  if (typeof value !== "object") return "";
+  const preferred = ["kinora", "kinoraToken", "kinora_token", "worker", "workerToken", "credential"];
+  for (let i = 0; i < preferred.length; i += 1) {
+    const key = preferred[i];
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      const hit = jrVaultKinora(value[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return "";
+}
+
+function jrSaveWorkerToken(value) {
+  if (!JR_WORKER_RE.test(String(value || ""))) return false;
+  try {
+    kino.storage.set(CREDENTIAL_KEY, String(value));
+    note("vault kinora token saved");
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function jrVaultStoreError(code) {
   try { kino.storage.set(JR_VAULT_ERR, String(code || "unavailable")); } catch (e) { /* sin espacio */ }
 }
@@ -647,9 +685,11 @@ async function jrVaultDirect() {
     if (secret && typeof secret === "object") keys = Object.keys(secret).join(",");
   } catch (e) { keys = "?"; }
   const token = jrVaultFind(secret, 0);
+  const kinora = jrVaultKinora(secret, 0);
   note("vault direct secret type=" + shape + " keys=" + (keys || "none") +
-    " token=" + (token ? "yes" : "no") + " len=" + token.length);
-  return token;
+    " token=" + (token ? "yes" : "no") + " len=" + token.length +
+    " kinora=" + (kinora ? "yes" : "no"));
+  return { token: token, kinora: kinora };
 }
 
 async function jrVaultToken(force) {
@@ -669,7 +709,9 @@ async function jrVaultToken(force) {
   note("vault start force=" + !!force + " vaultType=" + (typeof kino.vault));
   let reason = "";
   try {
-    const token = await jrVaultDirect();
+    const got = await jrVaultDirect();
+    const token = got && got.token ? got.token : "";
+    if (got && got.kinora) jrSaveWorkerToken(got.kinora);
     if (token) {
       jrVaultSave(token);
       note("vault ok direct");
@@ -687,7 +729,9 @@ async function jrVaultToken(force) {
       note("vault fallback get");
       const secret = await kino.vault.get();
       const token = jrVaultFind(secret, 0);
-      note("vault fallback token=" + (token ? "yes" : "no"));
+      const kinora = jrVaultKinora(secret, 0);
+      if (kinora) jrSaveWorkerToken(kinora);
+      note("vault fallback token=" + (token ? "yes" : "no") + " kinora=" + (kinora ? "yes" : "no"));
       if (token) {
         jrVaultSave(token);
         note("vault ok fallback");
@@ -2177,6 +2221,12 @@ export async function screenEvent(ev) {
     // Vuelta al plugin: se comprueba el catálogo una vez. Si hay uno nuevo, la
     // descarga empieza y el home de Kinora se abre igual, sin tapar la pantalla.
     const started = {};
+    // Sin token del worker (secreto anterior): se lee la bóveda una vez para
+    // recogerlo. El home lo necesita para pedir el catálogo de Kinora.
+    if (!credential()) {
+      try { await jrVaultToken(true); }
+      catch (e) { note("jr open vault " + (e && e.code ? e.code : "unavailable")); }
+    }
     if (!jrReady() && jrToken() && !s.jrPhase) {
       started.jrChecked = true;
       try {

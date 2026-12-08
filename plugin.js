@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.5";
+const VERSION = "4.7.6";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -643,6 +643,7 @@ export async function resolve(ref, options) {
         url: viaJr.url,
         mime: viaJr.mime || HLS,
         expiresInSeconds: 7200,
+        headers: HLS_HEADERS,
         label: ("JuanResolve" + (viaJr.quality ? " · " + viaJr.quality : "")).slice(0, 48)
       };
       streamCache.set(base, { at: Date.now(), stream: jrStreamOut });

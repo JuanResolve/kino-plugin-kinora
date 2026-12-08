@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.9";
+const VERSION = "4.7.10";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -168,18 +168,23 @@ function toItem(x, forcedMedia, compact, forcedLang) {
 
 export async function search(query) {
   const type = query.type === "series" ? "tv" : query.type === "movie" ? "movie" : "all";
+  note("search q=" + (query && query.q) + " type=" + type);
   const data = await api("/api/search", {
     q: query.q, type: type, audio: "all", batch: 1, cursor: query.cursor
   });
   const results = data.results || [];
+  note("search raw results=" + results.length);
   const items = [];
   for (let i = 0; i < results.length; i += 1) {
-    if (released(results[i]) && jrHasTitle(results[i].id)) items.push(toItem(results[i]));
+    const keep = released(results[i]) && jrHasTitle(results[i].id);
+    if (keep) items.push(toItem(results[i]));
   }
+  note("search filtered items=" + items.length);
   return { items: items, next: data.next_cursor || undefined };
 }
 
 export async function home() {
+  note("home start");
   const cached = await catalogRows();
   if (cached) {
     const rows = [];
@@ -231,6 +236,7 @@ export async function home() {
 }
 
 export async function browse(ref, cursor) {
+  note("browse ref=" + ref + " cursor=" + cursor);
   const parts = String(ref || "").split("|");
   const media = parts[1] === "tv" ? "tv" : "movie";
   const category = parts[2] || "popular";
@@ -260,10 +266,17 @@ export async function browse(ref, cursor) {
 }
 
 export async function episodes(ref) {
+  note("episodes ref=" + ref);
   const parts = String(ref || "").split(":");
-  if (parts[0] !== "tv" || !parts[1]) return { episodes: [] };
+  if (parts[0] !== "tv" || !parts[1]) {
+    note("episodes invalid ref");
+    return { episodes: [] };
+  }
   const id = parts[1];
-  if (!jrHasTitle(id)) return { episodes: [] };
+  if (!jrHasTitle(id)) {
+    note("episodes id not available id=" + id);
+    return { episodes: [] };
+  }
   const detail = await api("/api/detail", { id: id, media: "tv", audio: "all" });
   const seasons = detail.seasons || [];
   const all = [];
@@ -337,29 +350,50 @@ function jrToken() {
 // Lee el secreto de la bóveda si está disponible. Si no, devuelve "" y la
 // pantalla ofrece un código de un solo uso.
 async function jrVaultToken() {
+  note("jrVaultToken start vaultType=" + (typeof kino.vault));
   try {
-    if (typeof kino.vault !== "object" || !kino.vault) return "";
+    if (typeof kino.vault !== "object" || !kino.vault) {
+      note("jrVaultToken no vault object");
+      return "";
+    }
+    note("jrVaultToken calling get");
     const secret = await kino.vault.get();
+    note("jrVaultToken got secret keys=" + (secret ? Object.keys(secret).join(",") : "none"));
     const raw = secret && (secret.jrToken || secret.juanresolve || secret.token);
-    return typeof raw === "string" ? raw.trim() : "";
+    const out = typeof raw === "string" ? raw.trim() : "";
+    note("jrVaultToken result present=" + (out ? "yes" : "no") + " len=" + out.length);
+    return out;
   } catch (e) {
-    note("vault " + (e && e.code ? e.code : "error"));
+    note("jrVaultToken error code=" + (e && e.code ? e.code : "unknown") + " msg=" + (e && e.message ? e.message : ""));
     return "";
   }
 }
 
 // Verifica el token, trae el manifiesto y deja todo listo para descargar.
 async function jrStart(token) {
-  if (!/^jr_[0-9a-f]{64}$/.test(token)) throw { code: "no_token" };
+  note("jrStart begin tokenLen=" + (token ? token.length : 0));
+  if (!/^jr_[0-9a-f]{64}$/.test(token)) {
+    note("jrStart invalid token format");
+    throw { code: "no_token" };
+  }
+  note("jrStart verify token");
   const check = await jrApi("/v1/auth/verify", { method: "POST", token: token, timeoutMs: 6000 });
-  if (!check || check.ok !== true) throw { code: "no_catalog" };
+  note("jrStart verify result ok=" + (check && check.ok));
+  if (!check || check.ok !== true) {
+    note("jrStart verify failed");
+    throw { code: "no_catalog" };
+  }
+  note("jrStart fetch manifest");
   const manifest = await jrApi("/v1/catalog/manifest", { token: token, timeoutMs: 6000 });
   const parts = manifest && Array.isArray(manifest.parts) ? manifest.parts : [];
   const version = String(manifest && manifest.version || "");
+  note("jrStart manifest version=" + version + " parts=" + parts.length + " totalBytes=" + (manifest && manifest.totalBytes));
   const prev = jrMeta();
+  note("jrStart prev version=" + (prev && prev.version) + " prevDone=" + (prev && prev.done) + " prevParts=" + (prev && prev.parts));
   const sameVersion = !!(prev && prev.version && String(prev.version) === version);
   const same = !!(sameVersion && prev.done >= prev.parts);
   kino.storage.set(JR_TOKEN, token);
+  note("jrStart saved token sameVersion=" + sameVersion + " same=" + same);
   if (!sameVersion) {
     for (let i = 0; i < 200; i += 1) {
       try { kino.storage.remove(JR_PART + i); } catch (e) { break; }
@@ -393,37 +427,62 @@ function jrSaveMeta(meta) {
 
 function jrReady() {
   const meta = jrMeta();
-  return !!(meta && meta.version && meta.done >= meta.parts);
+  const ready = !!(meta && meta.version && meta.done >= meta.parts);
+  note("jrReady=" + ready + " version=" + (meta && meta.version) + " done=" + (meta && meta.done) + " parts=" + (meta && meta.parts) + " indexed=" + (meta && meta.indexed));
+  return ready;
 }
 
 // Indica si un título (por id TMDB) está en el catálogo de JuanResolve.
 // Mientras el catálogo no esté listo, no se filtra (se conserva todo).
 function jrHasTitle(id) {
-  if (!jrReady()) return true;
+  const ready = jrReady();
+  if (!ready) {
+    note("jrHasTitle id=" + id + " ready=false -> keep");
+    return true;
+  }
   try {
-    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
-    return Object.prototype.hasOwnProperty.call(index, String(id));
+    const raw = kino.storage.get(JR_INDEX);
+    const index = JSON.parse(raw || "{}");
+    const has = Object.prototype.hasOwnProperty.call(index, String(id));
+    note("jrHasTitle id=" + id + " ready=true indexKeys=" + Object.keys(index).length + " has=" + has);
+    return has;
   } catch (e) {
+    note("jrHasTitle id=" + id + " error code=" + (e && e.code ? e.code : "unknown"));
     return true;
   }
 }
 
 // Indica si un episodio concreto está en el catálogo de JuanResolve.
 function jrHasEpisode(id, season, episode) {
-  if (!jrReady()) return true;
+  const ready = jrReady();
+  if (!ready) {
+    note("jrHasEpisode id=" + id + " s=" + season + " e=" + episode + " ready=false -> keep");
+    return true;
+  }
   try {
     const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
     const part = index[String(id)];
-    if (part === undefined) return false;
+    if (part === undefined) {
+      note("jrHasEpisode id=" + id + " not in index");
+      return false;
+    }
     const doc = JSON.parse(kino.storage.get(JR_PART + part) || "null");
     const list = doc && doc.titles ? doc.titles[String(id)] : null;
-    if (!Array.isArray(list) || !list.length) return false;
+    if (!Array.isArray(list) || !list.length) {
+      note("jrHasEpisode id=" + id + " empty list");
+      return false;
+    }
     for (let i = 0; i < list.length; i += 1) {
       const entry = list[i];
-      if (entry && String(entry[3]) === String(season) && String(entry[4]) === String(episode)) return true;
+      if (entry && String(entry[3]) === String(season) && String(entry[4]) === String(episode)) {
+        note("jrHasEpisode id=" + id + " s=" + season + " e=" + episode + " found");
+        return true;
+      }
     }
+    note("jrHasEpisode id=" + id + " s=" + season + " e=" + episode + " not found");
     return false;
   } catch (e) {
+    note("jrHasEpisode id=" + id + " error code=" + (e && e.code ? e.code : "unknown"));
     return true;
   }
 }
@@ -457,18 +516,42 @@ function jrFlags(lang) {
 
 // Copia del título en el catálogo; null si no hay o no responde.
 async function jrStream(media, id, season, episode, lang, leftMs) {
+  note("jrStream start media=" + media + " id=" + id + " season=" + season + " episode=" + episode + " lang=" + lang);
   try {
-    if (typeof kino.plugins !== "object" || !kino.plugins) return null;
-    if (!jrReady()) return null;
+    if (typeof kino.plugins !== "object" || !kino.plugins) {
+      note("jrStream no plugins object");
+      return null;
+    }
+    if (!jrReady()) {
+      note("jrStream not ready");
+      return null;
+    }
     let index = null;
-    try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) { return null; }
-    if (!index) return null;
+    try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) {
+      note("jrStream index parse error code=" + (e && e.code ? e.code : "unknown"));
+      return null;
+    }
+    if (!index) {
+      note("jrStream index null");
+      return null;
+    }
     const part = index[String(id)];
-    if (part === undefined) return null;
+    note("jrStream id=" + id + " part=" + (part === undefined ? "undefined" : part) + " indexKeys=" + Object.keys(index).length);
+    if (part === undefined) {
+      note("jrStream id not in index");
+      return null;
+    }
     let doc = null;
-    try { doc = JSON.parse(kino.storage.get(JR_PART + part) || "null"); } catch (e) { return null; }
+    try { doc = JSON.parse(kino.storage.get(JR_PART + part) || "null"); } catch (e) {
+      note("jrStream part parse error code=" + (e && e.code ? e.code : "unknown"));
+      return null;
+    }
     const list = doc && doc.titles ? doc.titles[String(id)] : null;
-    if (!list || !list.length) return null;
+    note("jrStream list length=" + (Array.isArray(list) ? list.length : 0));
+    if (!list || !list.length) {
+      note("jrStream empty list");
+      return null;
+    }
 
     const order = jrFlags(lang);
     const picks = [];
@@ -483,17 +566,26 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       if (rank < 0) rank = order.length;
       picks.push({ url: entry[0], rank: rank, kbps: Number(entry[2]) || 0 });
     }
-    if (!picks.length) return null;
+    note("jrStream picks=" + picks.length);
+    if (!picks.length) {
+      note("jrStream no picks");
+      return null;
+    }
     picks.sort(function (a, b) { return a.rank - b.rank || b.kbps - a.kbps; });
 
     const limit = Math.min(3, picks.length);
     for (let i = 0; i < limit; i += 1) {
-      if (leftMs() < 2500) break;
+      if (leftMs() < 2500) {
+        note("jrStream budget low leftMs=" + leftMs());
+        break;
+      }
       try {
+        note("jrStream resolver call i=" + i);
         const out = await kino.plugins.call("resolver", "resolve", { url: picks[i].url });
         const url = out && typeof out === "object"
           ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
           : "";
+        note("jrStream resolver url present=" + (url ? "yes" : "no") + " mime=" + (out && out.mime));
         if (!url) continue;
         let mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
         let probe;
@@ -532,6 +624,7 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
             probe = { ok: false, quality: "" };
           }
         }
+        note("jrStream probe ok=" + (probe && probe.ok) + " quality=" + (probe && probe.quality));
         if (!probe.ok) continue;
         note("stream via jr");
         return { url: url, mime: mime, quality: probe.quality || "" };
@@ -539,6 +632,7 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         note("jr resolver error " + (e && e.code ? e.code : "unknown"));
       }
     }
+    note("jrStream exhausted picks");
   } catch (e) {
     note("jr error " + (e && e.code ? e.code : "unknown"));
   }
@@ -577,6 +671,7 @@ let catalogCache = null;
 async function catalogRows() {
   const worker = proxyBase();
   const token = credential();
+  note("catalogRows worker=" + (worker ? "yes" : "no") + " token=" + (token ? "yes" : "no"));
   if (!worker || !token) return null;
   if (catalogCache) {
     const ttl = catalogCache.rows ? CATALOG_MS : CATALOG_RETRY_MS;
@@ -680,6 +775,7 @@ async function pickStream(streams, cookie, budgetMs) {
 
 export async function resolve(ref, options) {
   const started = Date.now();
+  note("resolve start ref=" + String(ref || "").slice(0, 80));
   const retry = options && options.retry ? options.retry : null;
   const raw = String(ref || "");
   const bar = raw.indexOf("|");
@@ -689,6 +785,7 @@ export async function resolve(ref, options) {
   let forcedLang = "";
   const lm = /lang=([^&|]+)/.exec(opts);
   if (lm) forcedLang = decodeURIComponent(lm[1]);
+  note("resolve base=" + base + " plain=" + plain + " forcedLang=" + forcedLang);
 
   const BUDGET_MS = 14000;
   const left = () => BUDGET_MS - (Date.now() - started);
@@ -700,12 +797,14 @@ export async function resolve(ref, options) {
     }
   }
   const parts = base.split(":");
+  note("resolve parts=" + JSON.stringify(parts));
   let data;
   let params = null;
   let isLive = false;
   let chosen = null;
   if (parts[0] !== "live" && !plain) {
     const viaJr = await jrStream(parts[0] === "tv" ? "tv" : "movie", parts[1], parts[2], parts[3], forcedLang, left);
+    note("resolve viaJr=" + (viaJr ? "found" : "null"));
     if (viaJr) {
       const jrInfo = langInfo(forcedLang || "es-MX");
       const jrStreamOut = {
@@ -719,8 +818,11 @@ export async function resolve(ref, options) {
       note("stream mode=jr lang=" + jrInfo.name + " total_ms=" + (Date.now() - started));
       return jrStreamOut;
     }
+  } else {
+    note("resolve skip jr (live or plain)");
   }
   // Solo JuanResolve: sin camino de Kinora.
+  note("resolve not_found");
   throw kino.error("not_found", "JuanResolve no tiene video disponible para este título");
 }
 
@@ -951,21 +1053,32 @@ function activationScreen(s) {
 }
 
 function finishJr() {
+  note("finishJr start");
   const meta = jrMeta();
-  if (meta) {
-    try {
-      const index = {};
-      for (let n = 0; n < meta.parts; n += 1) {
-        const doc = JSON.parse(kino.storage.get(JR_PART + n) || "null");
-        const titles = doc && doc.titles ? doc.titles : {};
-        for (const key in titles) {
-          if (Object.prototype.hasOwnProperty.call(titles, key)) index[key] = n;
-        }
+  if (!meta) {
+    note("finishJr no meta");
+    return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
+  }
+  note("finishJr meta version=" + meta.version + " parts=" + meta.parts + " done=" + meta.done);
+  try {
+    const index = {};
+    let totalTitles = 0;
+    for (let n = 0; n < meta.parts; n += 1) {
+      let doc = null;
+      try { doc = JSON.parse(kino.storage.get(JR_PART + n) || "null"); } catch (e) { doc = null; }
+      const titles = doc && doc.titles ? doc.titles : {};
+      let partCount = 0;
+      for (const key in titles) {
+        if (Object.prototype.hasOwnProperty.call(titles, key)) { index[key] = n; partCount += 1; totalTitles += 1; }
       }
-      kino.storage.set(JR_INDEX, JSON.stringify(index));
-      meta.indexed = true;
-      jrSaveMeta(meta);
-    } catch (e) { /* se reintenta en el siguiente tick */ }
+      note("finishJr part " + n + " titles=" + partCount);
+    }
+    kino.storage.set(JR_INDEX, JSON.stringify(index));
+    meta.indexed = true;
+    jrSaveMeta(meta);
+    note("finishJr index built keys=" + Object.keys(index).length + " totalTitles=" + totalTitles);
+  } catch (e) {
+    note("finishJr error code=" + (e && e.code ? e.code : "unknown") + " msg=" + (e && e.message ? e.message : ""));
   }
   return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
 }

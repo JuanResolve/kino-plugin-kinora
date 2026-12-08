@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.7";
+const VERSION = "4.7.8";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -461,10 +461,43 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
           ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
           : "";
         if (!url) continue;
-        const mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
-        const probe = mime === MP4
-          ? await probeMedia(url, MP4, 3500)
-          : await bestQuality(url, null, 3500);
+        let mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
+        let probe;
+        if (mime === MP4) {
+          probe = await probeMedia(url, MP4, 3500);
+        } else {
+          try {
+            const headers = Object.assign({}, HLS_HEADERS);
+            const r = await kino.fetch(url, { headers: headers, maxBytes: 20000, timeoutMs: 3500 });
+            if (!r.ok) {
+              note("master http " + r.status);
+              probe = { ok: false, quality: "" };
+            } else {
+              const text = r.text();
+              const preview = String(text || "").slice(0, 120).replace(/\s+/g, " ");
+              note("master preview=" + JSON.stringify(preview));
+              // Sniff: el resolver puede entregar un MP4 sin extensión ni mime.
+              if (text.indexOf("ftyp") >= 0 && text.indexOf("#EXT") < 0) {
+                mime = MP4;
+                probe = { ok: true, quality: "" };
+                note("master detected=mp4");
+              } else {
+                const re = /RESOLUTION=(\d+)x(\d+)/g;
+                let m; let best = 0;
+                while ((m = re.exec(text)) !== null) {
+                  const h = Number(m[2]);
+                  if (h > best) best = h;
+                }
+                const isHls = text.indexOf("#EXT") >= 0;
+                probe = isHls ? { ok: true, quality: best ? best + "p" : "" } : { ok: false, quality: "" };
+                note("master http " + r.status + " quality " + (best ? best + "p" : "unknown"));
+              }
+            }
+          } catch (e) {
+            note("master fetch error " + (e && e.code ? e.code : "unknown"));
+            probe = { ok: false, quality: "" };
+          }
+        }
         if (!probe.ok) continue;
         note("stream via jr");
         return { url: url, mime: mime, quality: probe.quality || "" };

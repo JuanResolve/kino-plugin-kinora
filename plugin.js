@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.18";
+const VERSION = "4.7.19";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -271,9 +271,10 @@ function jrSearchLocal(q, type) {
     }
     hasMeta = true;
   }
+  const built = [];
   if (!hasMeta) {
     const total = Number(meta.parts) || 0;
-    for (let n = 0; n < total && found.length < 200; n += 1) {
+    for (let n = 0; n < total; n += 1) {
       if (!docs[n]) docs[n] = jrDoc(n);
       const doc = docs[n];
       const map = doc && doc.meta;
@@ -283,7 +284,19 @@ function jrSearchLocal(q, type) {
         if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
         const row = map[key];
         if (!Array.isArray(row) || !row[0]) continue;
-        take(key, row[2] === "s" ? "series" : "movie", foldText(row[0]));
+        const hay = foldText(row[0]);
+        built.push(key + "\t" + (row[2] === "s" ? "s" : "m") + "\t" + hay);
+        take(key, row[2] === "s" ? "series" : "movie", hay);
+      }
+    }
+    // Un catálogo descargado antes de este cambio no tiene índice: se arma en
+    // esta única pasada y las próximas búsquedas ya lo leen.
+    if (built.length) {
+      try {
+        kino.storage.set(JR_SEARCH, built.join("\n"));
+        note("search jr index built lines=" + built.length);
+      } catch (e2) {
+        note("search jr index too big");
       }
     }
   }

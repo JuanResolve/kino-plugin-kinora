@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.20";
+const VERSION = "4.7.21";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -1180,11 +1180,42 @@ async function activeServer() {
 }
 
 // Catálogo del servidor: solo títulos con stream comprobado.
-const CATALOG_MS = 10 * 60 * 1000;
+// Se guarda un día entero en el dispositivo: el home abre al instante.
+const CATALOG_MS = 24 * 60 * 60 * 1000;
 const CATALOG_RETRY_MS = 3 * 60 * 1000;
+const CATALOG_KEY = "kinora.catalog";
 let catalogCache = null;
 
+function catalogStored() {
+  try {
+    const raw = kino.storage.get(CATALOG_KEY);
+    if (!raw) return null;
+    const doc = JSON.parse(raw);
+    if (!doc || !Array.isArray(doc.rows) || !doc.rows.length) return null;
+    if (Date.now() - Number(doc.at || 0) > CATALOG_MS) return null;
+    return doc.rows;
+  } catch (e) {
+    return null;
+  }
+}
+
+function catalogStore(rows) {
+  try {
+    kino.storage.set(CATALOG_KEY, JSON.stringify({ at: Date.now(), rows: rows }));
+    return true;
+  } catch (e) {
+    note("catalog cache write error");
+    return false;
+  }
+}
+
 async function catalogRows() {
+  const stored = catalogStored();
+  if (stored) {
+    note("catalog cache hit rows=" + stored.length);
+    catalogCache = { at: Date.now(), rows: stored };
+    return stored;
+  }
   const worker = proxyBase();
   const token = credential();
   note("catalogRows worker=" + (worker ? "yes" : "no") + " token=" + (token ? "yes" : "no"));
@@ -1209,6 +1240,7 @@ async function catalogRows() {
       return null;
     }
     catalogCache = { at: Date.now(), rows: rows };
+    catalogStore(rows);
     note("catalog rows=" + rows.length + " total=" + (data.total || "?"));
     return rows;
   } catch (e) {
@@ -1903,6 +1935,13 @@ function homeBody(s, active, insets) {
     });
   }
   if (!rows.length) {
+    // Mientras el catálogo de Kinora llega: pantalla de carga visible.
+    if (!s.loaded) {
+      below.push({
+        type: "CircularProgressIndicator", key: "kinora_loading",
+        text: "Cargando catálogo…", textEn: "Loading catalog…"
+      });
+    }
     below.push.apply(below, skeletonNodes());
   } else {
     if (hero) {
@@ -2252,7 +2291,7 @@ export async function screenEvent(ev) {
       hero: loaded.hero ? compact(loaded.hero) : s.hero || null,
       heroLangs: loaded.hero ? await heroLangs(loaded.hero) : (s.heroLangs || []),
       server: (await activeServer()) || s.server || "",
-      loading: false
+      loading: false, loaded: true
     };
     for (const k in started) openState[k] = started[k];
     return { state: openState };
@@ -2278,6 +2317,9 @@ export async function screenEvent(ev) {
   }
 
   if (name === "refresh" || name === "retry") {
+    // Recargar pide el catálogo de Kinora otra vez, sin esperar el día de caché.
+    try { kino.storage.remove(CATALOG_KEY); } catch (e) { /* nada */ }
+    catalogCache = null;
     const tab = s.tab || "inicio";
     let loaded;
     try { loaded = await loadTab(tab); }

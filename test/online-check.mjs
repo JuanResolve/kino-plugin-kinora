@@ -204,20 +204,6 @@ check("resolve doblaje concreto", () => {
   return ref + " -> " + r.out.label;
 });
 
-check("resolve canal en vivo", () => {
-  const r = run(["resolve", "live:redbull-tv"]);
-  ok(r.out.url.indexOf("/hls?") > 0, "canal sin stream");
-  return r.out.label;
-});
-
-check("live categories + channels", () => {
-  const cats = run(["live", "categories"]);
-  const chans = run(["live", "channels", "deportes"]);
-  ok(cats.out.categories.length > 0 && chans.out.items.length > 0, "sin canales");
-  ok(chans.out.items.every((c) => c.ref.startsWith("live:")), "canal sin ref");
-  return cats.out.categories.length + " categorías, " + chans.out.items.length + " canales";
-});
-
 check("subtitles movie", () => {
   const r = run(["subtitles", "tt1160419"]);
   ok(r.out.length > 0, "sin subtítulos");

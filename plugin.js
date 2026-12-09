@@ -1420,9 +1420,8 @@ export async function resolve(ref, options) {
   note("resolve parts=" + JSON.stringify(parts));
   let data;
   let params = null;
-  let isLive = false;
   let chosen = null;
-  if (parts[0] !== "live" && !plain) {
+  if (!plain) {
     const isTv = parts[0] === "tv";
     // Los subtítulos se piden en paralelo mientras se prueban las copias.
     const subsTask = jrSubs(parts[1] || "", isTv ? parts[2] : "", isTv ? parts[3] : "", "");
@@ -1458,7 +1457,7 @@ export async function resolve(ref, options) {
       return jrStreamOut;
     }
   } else {
-    note("resolve skip jr (live or plain)");
+    note("resolve skip jr (plain)");
   }
   // Solo JuanResolve: sin camino de Kinora.
   note("resolve not_found");
@@ -1565,42 +1564,6 @@ export async function subtitles(query) {
     return i < 0 ? 99 : i;
   };
   return list.slice().sort(function (a, b) { return rank(a) - rank(b); });
-}
-
-export async function liveCategories() {
-  const data = await api("/api/tv/catalog", { language: "es" });
-  const list = data.categories || [];
-  const out = [];
-  for (let i = 0; i < list.length; i += 1) {
-    out.push({ id: String(list[i].id), title: String(list[i].label || list[i].id) });
-  }
-  return out;
-}
-
-export async function liveChannels(args) {
-  const data = await api("/api/tv/catalog", { language: "es" });
-  const list = data.categories || [];
-  let channels = [];
-  if (args && args.categoryId) {
-    for (let i = 0; i < list.length; i += 1) {
-      if (String(list[i].id) === String(args.categoryId)) {
-        channels = list[i].channels || [];
-        break;
-      }
-    }
-  }
-  const out = [];
-  for (let i = 0; i < channels.length; i += 1) {
-    const c = channels[i];
-    if (!c.id || !c.playable) continue;
-    out.push({
-      id: String(c.id), title: String(c.name || c.id),
-      logo: c.logo || undefined,
-      categoryId: args && args.categoryId ? String(args.categoryId) : undefined,
-      ref: "live:" + String(c.id)
-    });
-  }
-  return out;
 }
 
 // ------------------------------- Pantalla ---------------------------------

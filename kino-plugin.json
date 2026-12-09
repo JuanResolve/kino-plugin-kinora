@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.7.22",
+  "version": "4.7.23",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -23,7 +23,6 @@
     "resolve",
     "subtitles",
     "download",
-    "channels",
     "screen",
     "identity",
     "vault",
@@ -121,8 +120,7 @@
   "categories": [
     "movies",
     "series",
-    "anime",
-    "live"
+    "anime"
   ],
   "color": "#4EA8DE",
   "theme": {
@@ -135,6 +133,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "b7573b5b90c9c4c7cc00dc331ab8e7a1d73e0f0dad85ca1ac0085ead6192b85cc0e40ccd63649a9e739e09ba251f1f93819ce9183b6ed1e77fbce617d2197302"
+    "value": "634524ade27f21b1c648517d56450469fab3f7d3e4a54d957cbc8aa0e9b1f7ca543b319a5ffe9da2a42d805a9df2dad1318976832993c664b3420dea42876504"
   }
 }

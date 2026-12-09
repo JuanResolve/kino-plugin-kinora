@@ -1105,8 +1105,12 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       return null;
     }
     let doc = null;
-    try { doc = JSON.parse(kino.storage.get(JR_PART + part) || "null"); } catch (e) {
+    try { doc = jrDoc(part); } catch (e) {
       note("jrStream part parse error code=" + (e && e.code ? e.code : "unknown"));
+      return null;
+    }
+    if (!doc) {
+      note("jrStream part parse error code=unknown");
       return null;
     }
     const list = doc && doc.titles ? doc.titles[String(id)] : null;

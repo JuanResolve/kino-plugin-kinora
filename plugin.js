@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.21";
+const VERSION = "4.7.22";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -15,6 +15,7 @@ const JR_TOKEN = "jr.token";
 const JR_META = "jr.meta";
 const JR_INDEX = "jr.index";
 const JR_PART = "jr.part.";
+const JR_PACK = "gz1";
 const JR_SEARCH = "jr.search";
 const JR_VAULT_CACHE = "jr.vault.token";
 const JR_VAULT_AT = "jr.vault.at";
@@ -187,9 +188,37 @@ function foldText(value) {
     .replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function jrDoc(n) {
-  try { return JSON.parse(kino.storage.get(JR_PART + n) || "null"); } catch (e) { return null; }
+// Las partes se guardan comprimidas (base64 gzip) para no llenar el
+// almacenamiento del plugin. Las antiguas estaban en texto plano y se leen igual.
+function jrPartText(n) {
+  try {
+    const raw = kino.storage.get(JR_PART + n);
+    if (!raw) return null;
+    const head = String(raw).charAt(0);
+    if (head === "{" || head === "[") return raw;
+    return kino.crypto.gunzip(raw, { inputEncoding: "base64" });
+  } catch (e) {
+    return null;
+  }
 }
+
+function jrDoc(n) {
+  try { return JSON.parse(jrPartText(n) || "null"); } catch (e) { return null; }
+}
+
+// El índice se lee una vez por sesión: antes se repetía por cada título.
+let jrIndexMem = null;
+function jrIndex() {
+  if (jrIndexMem) return jrIndexMem;
+  try {
+    const raw = kino.storage.get(JR_INDEX);
+    jrIndexMem = raw ? JSON.parse(raw) : {};
+  } catch (e) { jrIndexMem = {}; }
+  if (!jrIndexMem) jrIndexMem = {};
+  return jrIndexMem;
+}
+
+let vaultTriedAt = 0;
 
 function jrMetaRow(id) {
   if (!jrReady()) return null;
@@ -350,8 +379,47 @@ export async function details(ref) {
   };
 }
 
+// Filas sacadas del catálogo completo: así el home también muestra títulos
+// que no están en la lista corta de Kinora (por ejemplo, series nuevas).
+let jrHomeMem = null;
+let jrHomeVersion = "";
+function jrHomeRows() {
+  if (!jrReady()) return [];
+  const meta = jrMeta();
+  const version = String(meta && meta.version || "");
+  if (jrHomeMem && jrHomeVersion === version) return jrHomeMem;
+  const seen = {};
+  const series = [];
+  const movies = [];
+  const parts = Math.min(Number(meta.parts) || 0, 8);
+  for (let n = 0; n < parts; n += 1) {
+    const doc = jrDoc(n);
+    const rows = doc && doc.meta ? doc.meta : {};
+    for (const key in rows) {
+      if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
+      const row = rows[key];
+      if (!Array.isArray(row) || !row[0]) continue;
+      const item = jrItem(key, row);
+      if (seen[item.id]) continue;
+      seen[item.id] = true;
+      if (item.kind === "series") { if (series.length < 20) series.push(item); }
+      else if (movies.length < 20) movies.push(item);
+      if (series.length >= 20 && movies.length >= 20) break;
+    }
+    if (series.length >= 20 && movies.length >= 20) break;
+  }
+  const out = [];
+  if (series.length) out.push({ id: "jr_series", title: "Series", items: series, genre: "series" });
+  if (movies.length) out.push({ id: "jr_movies", title: "Películas", items: movies, genre: "peliculas" });
+  jrHomeMem = out;
+  jrHomeVersion = version;
+  note("jrHomeRows series=" + series.length + " movies=" + movies.length);
+  return out;
+}
+
 export async function home() {
   note("home start");
+  const extra = jrHomeRows();
   const cached = await catalogRows();
   if (cached) {
     const rows = [];
@@ -370,8 +438,10 @@ export async function home() {
         genre: String(row.id) === "series" ? "series" : "peliculas"
       });
     }
-    if (rows.length) return rows;
+    if (rows.length) return rows.concat(extra);
   }
+  // Sin catálogo Kinora: el home sale del catálogo completo, no se queda vacío.
+  if (extra.length) return extra;
   const data = await api("/api/home", { ui_lang: "es-MX" });
   const rows = [];
   const hero = data.hero || [];
@@ -448,7 +518,7 @@ export async function episodes(ref) {
   const row = jrMetaRow(id);
   let list = null;
   try {
-    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    const index = jrIndex();
     const part = index[String(id)];
     if (part !== undefined) {
       const doc = jrDoc(part);
@@ -771,7 +841,7 @@ async function jrStart(token, options) {
   note("jrStart manifest version=" + version + " parts=" + parts.length + " totalBytes=" + (manifest && manifest.totalBytes));
   const prev = jrMeta();
   note("jrStart prev version=" + (prev && prev.version) + " prevDone=" + (prev && prev.done) + " prevParts=" + (prev && prev.parts));
-  const sameVersion = !!(prev && prev.version && String(prev.version) === version);
+  const sameVersion = !!(prev && prev.version && String(prev.version) === version && prev.pack === JR_PACK);
   const same = !!(sameVersion && prev.done >= prev.parts);
   kino.storage.set(JR_TOKEN, token);
   note("jrStart saved token sameVersion=" + sameVersion + " same=" + same);
@@ -781,15 +851,22 @@ async function jrStart(token, options) {
     }
     try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
     try { kino.storage.remove(JR_SEARCH); } catch (e) { /* nada */ }
+    jrIndexMem = null;
     jrSaveMeta({
       version: version,
       totalBytes: Number(manifest && manifest.totalBytes) || 0,
       parts: parts.length,
       done: 0,
       bytes: 0,
+      pack: JR_PACK,
+      checkedAt: Date.now(),
       hashes: parts.map(function (p) { return p.sha256; }),
       sizes: parts.map(function (p) { return p.bytes; })
     });
+  } else {
+    // Se guarda cuándo se comprobó: abrir el plugin no vuelve a preguntar.
+    const fresh = jrMeta() || prev;
+    if (fresh) { fresh.checkedAt = Date.now(); jrSaveMeta(fresh); }
   }
   return { jrPhase: "auth", jrAuth: 0, jrSame: same, error: null };
 }
@@ -837,18 +914,13 @@ function jrImportToast() {
 // Mientras el catálogo no esté listo, no se filtra (se conserva todo).
 function jrHasTitle(id) {
   const ready = jrReady();
-  if (!ready) {
-    note("jrHasTitle id=" + id + " ready=false -> keep");
-    return true;
-  }
+  if (!ready) return true;
   try {
-    const raw = kino.storage.get(JR_INDEX);
-    const index = JSON.parse(raw || "{}");
-    const has = Object.prototype.hasOwnProperty.call(index, String(id));
-    note("jrHasTitle id=" + id + " ready=true indexKeys=" + Object.keys(index).length + " has=" + has);
-    return has;
+    const index = jrIndex();
+    // Índice perdido o vacío: no se filtra nada (antes el home quedaba vacío).
+    if (!Object.keys(index).length) return true;
+    return Object.prototype.hasOwnProperty.call(index, String(id));
   } catch (e) {
-    note("jrHasTitle id=" + id + " error code=" + (e && e.code ? e.code : "unknown"));
     return true;
   }
 }
@@ -861,13 +933,13 @@ function jrHasEpisode(id, season, episode) {
     return true;
   }
   try {
-    const index = JSON.parse(kino.storage.get(JR_INDEX) || "{}");
+    const index = jrIndex();
     const part = index[String(id)];
     if (part === undefined) {
       note("jrHasEpisode id=" + id + " not in index");
-      return false;
+      return Object.keys(index).length ? false : true;
     }
-    const doc = JSON.parse(kino.storage.get(JR_PART + part) || "null");
+    const doc = jrDoc(part);
     const list = doc && doc.titles ? doc.titles[String(id)] : null;
     if (!Array.isArray(list) || !list.length) {
       note("jrHasEpisode id=" + id + " empty list");
@@ -1698,7 +1770,7 @@ function activationScreen(s) {
   };
   if (authing) root.every = { ms: 1000, event: "jr_auth" };
   else if (complete) root.every = { ms: 1000, event: "jr_finish" };
-  else if (downloading) root.every = { ms: 1500, event: "jr_tick" };
+  else if (downloading) root.every = { ms: 1000, event: "jr_tick" };
   return root;
 }
 
@@ -1715,8 +1787,7 @@ function finishJr() {
     const lines = [];
     let totalTitles = 0;
     for (let n = 0; n < meta.parts; n += 1) {
-      let doc = null;
-      try { doc = JSON.parse(kino.storage.get(JR_PART + n) || "null"); } catch (e) { doc = null; }
+      const doc = jrDoc(n);
       const titles = doc && doc.titles ? doc.titles : {};
       let partCount = 0;
       for (const key in titles) {
@@ -1732,6 +1803,7 @@ function finishJr() {
       note("finishJr part " + n + " titles=" + partCount);
     }
     kino.storage.set(JR_INDEX, JSON.stringify(index));
+    jrIndexMem = index;
     // Índice de búsqueda compacto: search() ya no recorre las partes.
     try {
       kino.storage.set(JR_SEARCH, lines.join("\n"));
@@ -1928,10 +2000,17 @@ function homeBody(s, active, insets) {
   const hero = active === "inicio" && rows.length ? rows[0].items : null;
   const below = [];
   if (jrImporting()) {
+    const pct = jrImportPct();
     below.push({
-      type: "Text", key: "kinora_importing", style: "caption", color: "muted",
-      text: "Descargando catálogo… " + jrImportPct() + " %",
-      textEn: "Downloading catalog… " + jrImportPct() + " %"
+      type: "Column", key: "kinora_importing_box", gap: 6,
+      children: [
+        {
+          type: "Text", key: "kinora_importing", style: "caption", color: "muted",
+          text: "Descargando catálogo… " + pct + " %",
+          textEn: "Downloading catalog… " + pct + " %"
+        },
+        { type: "LinearProgressIndicator", key: "kinora_importing_bar", value: pct / 100 }
+      ]
     });
   }
   if (!rows.length) {
@@ -2086,7 +2165,7 @@ export async function screen(ctx) {
 
 // La descarga avanza solo mientras la pantalla está abierta.
 function withTick(root) {
-  if (!jrReady() && jrMeta()) root.every = { ms: 1500, event: "jr_tick" };
+  if (!jrReady() && jrMeta()) root.every = { ms: 1000, event: "jr_tick" };
   return root;
 }
 
@@ -2205,25 +2284,23 @@ export async function screenEvent(ev) {
     if (!meta || !meta.version) return { state: {} };
     if (meta.done >= meta.parts) return finishJr();
     const token = jrToken();
-    const deadline = Date.now() + 12000;
     try {
-      while (Date.now() < deadline && meta.done < meta.parts) {
-        const n = meta.done;
-        const r = await kino.fetch(jrBase() + "/v1/catalog/part?n=" + n, {
-          headers: { Authorization: "Bearer " + token }, timeoutMs: 8000
-        });
-        if (!r.ok) throw { code: "http_" + r.status };
-        const body = r.base64();
-        const hash = kino.crypto.hash("sha256", body, { inputEncoding: "base64" });
-        if (String(meta.hashes[n] || "").toLowerCase() !== String(hash).toLowerCase()) {
-          throw { code: "bad_hash" };
-        }
-        const text = kino.crypto.gunzip(body, { inputEncoding: "base64" });
-        kino.storage.set(JR_PART + n, text);
-        meta.done = n + 1;
-        meta.bytes += Number(meta.sizes[n]) || 0;
-        jrSaveMeta(meta);
+      // Una parte por latido: el porcentaje sube poco a poco, sin saltos.
+      const n = meta.done;
+      const r = await kino.fetch(jrBase() + "/v1/catalog/part?n=" + n, {
+        headers: { Authorization: "Bearer " + token }, timeoutMs: 8000
+      });
+      if (!r.ok) throw { code: "http_" + r.status };
+      const body = r.base64();
+      const hash = kino.crypto.hash("sha256", body, { inputEncoding: "base64" });
+      if (String(meta.hashes[n] || "").toLowerCase() !== String(hash).toLowerCase()) {
+        throw { code: "bad_hash" };
       }
+      // Se guarda el gzip tal cual: ocupa mucho menos que el texto plano.
+      kino.storage.set(JR_PART + n, body);
+      meta.done = n + 1;
+      meta.bytes += Number(meta.sizes[n]) || 0;
+      jrSaveMeta(meta);
     } catch (e) {
       note("jr catalog " + (e && e.code ? e.code : "unknown"));
       return { state: { error: "La descarga se interrumpió. Inténtalo de nuevo." }, toast: "La descarga se interrumpió. Inténtalo de nuevo." };
@@ -2260,17 +2337,21 @@ export async function screenEvent(ev) {
     // Vuelta al plugin: se comprueba el catálogo una vez. Si hay uno nuevo, la
     // descarga empieza y el home de Kinora se abre igual, sin tapar la pantalla.
     const started = {};
-    // Sin token del worker (secreto anterior): se lee la bóveda una vez para
-    // recogerlo. El home lo necesita para pedir el catálogo de Kinora.
-    if (!credential()) {
+    // Sin token del worker: se lee la bóveda, como mucho una vez cada 10 min.
+    // Así abrir el plugin no espera a la bóveda en cada entrada.
+    if (!credential() && Date.now() - vaultTriedAt > 10 * 60 * 1000) {
+      vaultTriedAt = Date.now();
       try { await jrVaultToken(true); }
       catch (e) { note("jr open vault " + (e && e.code ? e.code : "unavailable")); }
     }
-    if (!jrReady() && jrToken() && !s.jrPhase) {
+    const metaNow = jrMeta();
+    const checkedAt = Number(metaNow && metaNow.checkedAt) || 0;
+    // El manifiesto se pide como mucho cada 12 h: abrir el plugin es instantáneo.
+    const staleManifest = !metaNow || !metaNow.version || Date.now() - checkedAt > 12 * 60 * 60 * 1000;
+    if (staleManifest && jrToken() && !s.jrPhase) {
       started.jrChecked = true;
       try {
-        const prev = jrMeta();
-        await jrStart(jrToken(), { skipVerify: !!(prev && Number(prev.done) > 0) });
+        await jrStart(jrToken(), { skipVerify: !!(metaNow && Number(metaNow.done) > 0) });
       } catch (e) {
         const code = e && e.code ? e.code : "unavailable";
         note("jr open " + code);

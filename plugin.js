@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.22";
+const VERSION = "4.7.24";
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -859,6 +859,7 @@ async function jrStart(token, options) {
       done: 0,
       bytes: 0,
       pack: JR_PACK,
+      checkedBy: VERSION,
       checkedAt: Date.now(),
       hashes: parts.map(function (p) { return p.sha256; }),
       sizes: parts.map(function (p) { return p.bytes; })
@@ -866,7 +867,7 @@ async function jrStart(token, options) {
   } else {
     // Se guarda cuándo se comprobó: abrir el plugin no vuelve a preguntar.
     const fresh = jrMeta() || prev;
-    if (fresh) { fresh.checkedAt = Date.now(); jrSaveMeta(fresh); }
+    if (fresh) { fresh.checkedAt = Date.now(); fresh.checkedBy = VERSION; jrSaveMeta(fresh); }
   }
   return { jrPhase: "auth", jrAuth: 0, jrSame: same, error: null };
 }
@@ -2310,7 +2311,9 @@ export async function screenEvent(ev) {
     const metaNow = jrMeta();
     const checkedAt = Number(metaNow && metaNow.checkedAt) || 0;
     // El manifiesto se pide como mucho cada 12 h: abrir el plugin es instantáneo.
-    const staleManifest = !metaNow || !metaNow.version || Date.now() - checkedAt > 12 * 60 * 60 * 1000;
+    // Un plugin nuevo comprueba el manifiesto una vez: así un catálogo
+    // republicado se descarga sin esperar 12 horas.
+    const staleManifest = !metaNow || !metaNow.version || metaNow.checkedBy !== VERSION || Date.now() - checkedAt > 12 * 60 * 60 * 1000;
     if (staleManifest && jrToken() && !s.jrPhase) {
       started.jrChecked = true;
       try {

@@ -7,11 +7,13 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.29";
+const VERSION = "4.7.30";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
 const STATUS_AT = "status.at";
+const STATUS_FAIL_AT = "status.fail";
+const STATUS_FAIL_MS = 10 * 60000;
 const STATUS_TOKEN_RE = /^st_[0-9a-f]{48}$/;
 let trace = null;
 const CREDENTIAL_KEY = "credential";
@@ -918,10 +920,12 @@ function jrSaveMeta(meta) {
   try { kino.storage.set(JR_META, JSON.stringify(meta)); } catch (e) { /* sin espacio */ }
 }
 
+let jrReadyNote = "";
 function jrReady() {
   const meta = jrMeta();
   const ready = !!(meta && meta.version && meta.done >= meta.parts);
-  note("jrReady=" + ready + " version=" + (meta && meta.version) + " done=" + (meta && meta.done) + " parts=" + (meta && meta.parts) + " indexed=" + (meta && meta.indexed));
+  const line = "jrReady=" + ready + " version=" + (meta && meta.version) + " done=" + (meta && meta.done) + " parts=" + (meta && meta.parts) + " indexed=" + (meta && meta.indexed);
+  if (line !== jrReadyNote) { jrReadyNote = line; note(line); }
   return ready;
 }
 
@@ -1451,11 +1455,15 @@ async function statusReport(ref, options, started, out, error) {
     trace = null;
     const token = kino.storage.get(STATUS_TOKEN);
     if (!token) return;
+    // Si el servidor falló hace poco, no se vuelve a probar: no suma demoras.
+    if (Date.now() - (Number(kino.storage.get(STATUS_FAIL_AT)) || 0) < STATUS_FAIL_MS) return;
     // Una respuesta guardada en caché no prueba nada del servicio.
     if (out && lines.some(function (l) { return l.indexOf("stream cache hit") === 0; })) return;
     const ms = Date.now() - started;
     const left = 19000 - ms; // resolve tiene 20 s en total
     if (left < 1000) return;
+    // El cuerpo tiene un límite: solo las últimas trazas, cortas.
+    const slim = lines.slice(-30).map(function (l) { return String(l).slice(0, 160); });
     const quality = lines.map(function (l) { return /jrStream probe ok=true quality=(\d+p)/.exec(l); })
       .filter(Boolean).map(function (m) { return m[1]; })[0] || "";
     const retry = options && options.retry ? options.retry : null;
@@ -1475,18 +1483,28 @@ async function statusReport(ref, options, started, out, error) {
         version: VERSION,
         app: String(kino.appVersion || ""),
         device: String(kino.device || ""),
-        logs: lines
+        logs: slim
       } },
-      timeoutMs: Math.min(2500, left)
+      timeoutMs: Math.min(1500, left)
     });
     // Token cambiado en el panel: se olvida y se vuelve a leer de la bóveda.
     if (r.status === 401) {
       kino.storage.remove(STATUS_TOKEN);
       kino.storage.remove(STATUS_AT);
     }
+    kino.storage.remove(STATUS_FAIL_AT);
   } catch (e) {
+    try { kino.storage.set(STATUS_FAIL_AT, String(Date.now())); } catch (x) { /* sin espacio */ }
     note("status report error " + (e && e.code ? e.code : "unknown"));
   }
+}
+
+// Best-effort: el reporte nunca espera ni rompe la reproducción.
+function statusSend(ref, options, started, out, error) {
+  try {
+    const p = statusReport(ref, options, started, out, error);
+    if (p && typeof p.catch === "function") p.catch(function () { /* se ignora */ });
+  } catch (e) { /* se ignora */ }
 }
 
 export async function resolve(ref, options) {
@@ -1496,10 +1514,10 @@ export async function resolve(ref, options) {
   try {
     out = await resolveStream(ref, options);
   } catch (e) {
-    await statusReport(ref, options, started, null, e);
+    statusSend(ref, options, started, null, e);
     throw e;
   }
-  await statusReport(ref, options, started, out, null);
+  statusSend(ref, options, started, out, null);
   return out;
 }
 
@@ -2439,7 +2457,7 @@ export async function screenEvent(ev) {
   }
 
   if (name === "open") {
-    await statusSync();
+    statusSync().catch(function () { /* se ignora */ });
     const tab = s.tab || "inicio";
     // Vuelta al plugin: se comprueba el catálogo una vez. Si hay uno nuevo, la
     // descarga empieza y el home de Kinora se abre igual, sin tapar la pantalla.

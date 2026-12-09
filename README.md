@@ -23,7 +23,7 @@ La primera vez, abre la pantalla del plugin y pulsa **Activar**: toma tu token d
 - Si un título no está en el idioma elegido, se prueba el siguiente de la lista.
 - TV en vivo, subtítulos en línea y descargas.
 - Pantalla propia con logo, pestañas y menú de opciones.
-- Reproducción con Kino Resolver sobre el catálogo de JuanResolve; si una copia no responde, sigue el camino habitual de Kinora.
+- Reproducción con Kino Resolver sobre el catálogo de JuanResolve (Perfil A: catálogo completo); si una copia no responde, sigue el camino habitual de Kinora.
 
 ## Acerca de
 

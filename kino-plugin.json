@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.7.26",
+  "version": "4.7.27",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -115,6 +115,13 @@
       "titleEn": "About Kinora",
       "body": "Kinora, un plugin para ver tus series y películas favoritas, aún en beta, experimental. Usa servidores de JuanResolve. Kinora será siempre gratis, los servidores son mantenidos por JuandreXter, sin planes de cobrar por este servicio.",
       "bodyEn": "Kinora, a plugin for watching your favorite series and movies, still in beta and experimental. It uses JuanResolve servers. Kinora will always be free; the servers are maintained by JuandreXter, with no plans to charge for this service."
+    },
+    {
+      "key": "donate",
+      "type": "link",
+      "label": "Donar",
+      "labelEn": "Donate",
+      "url": "https://ko-fi.com/JuandreXter#checkoutModal"
     }
   ],
   "categories": [
@@ -133,6 +140,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "9883e8b2ec6a19a700e735c6bab727eb61689e15fdeb7c6a6f67c58c2a501e7dcee0557835a0ae474c31904fb463d13f31e702fb2728e16d0d5217a0f43a940a"
+    "value": "a2e35ae1e12481d750e1f6d99a0805a99b541cb4cf366f37eaac1463fec734499c44d16b880384c3d35cbddeb155304a6a04dbe1845f2f96c9367bf990477e00"
   }
 }

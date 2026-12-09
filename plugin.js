@@ -2039,6 +2039,11 @@ function homeBody(s, active, insets) {
       style: "caption", color: "muted"
     });
   }
+  below.push({
+    type: "Button", key: "kinora_donate", variant: "secondary",
+    labelText: "Donar", labelTextEn: "Donate",
+    onPressed: { go: { url: { href: JR_DONATE } } }
+  });
   const head = hero
     ? heroView(hero, insets)
     : { type: "Spacer", key: "kinora_head_gap", h: rows.length ? 80 : 480 };

@@ -7,7 +7,13 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.24";
+const VERSION = "4.7.29";
+// Status page: aquí se reporta el resultado de cada resolve.
+const STATUS_URL = "https://status.juandrexter.workers.dev";
+const STATUS_TOKEN = "status.token";
+const STATUS_AT = "status.at";
+const STATUS_TOKEN_RE = /^st_[0-9a-f]{48}$/;
+let trace = null;
 const CREDENTIAL_KEY = "credential";
 const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
@@ -43,6 +49,7 @@ const LOGO_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD
 
 // Logs sin valores secretos (nunca la cookie ni el token del HLS).
 function note(message) {
+  if (trace && trace.length < 100) trace.push(String(message).slice(0, 300));
   try { kino.log("[kinora] " + message); } catch (e) { /* sin registro */ }
 }
 
@@ -692,6 +699,30 @@ function jrVaultMessage(code) {
 // Lee el token de la bóveda oficial de Kino (secrets.kinoverse.app) con el
 // flujo documentado: desafío -> atestación de Kino -> POST del secreto. Si la
 // lectura directa falla, prueba kino.vault (apiVersion 28). Cachea ~1 h.
+// El token de la status page viaja en el mismo secreto, como "statusToken".
+function statusKeep(secret) {
+  try {
+    let data = secret;
+    if (typeof data === "string") data = JSON.parse(data);
+    const value = data && typeof data === "object" ? String(data.statusToken || "").trim() : "";
+    if (STATUS_TOKEN_RE.test(value)) kino.storage.set(STATUS_TOKEN, value);
+  } catch (e) { /* sin token: no se reporta */ }
+}
+
+// Para quien ya estaba activado: lee la bóveda al abrir la pantalla (como mucho cada 12 h).
+async function statusSync() {
+  await null;
+  try {
+    if (!jrToken() && !credential()) return;
+    const at = Number(kino.storage.get(STATUS_AT)) || 0;
+    if (Date.now() - at < 12 * 3600000) return;
+    kino.storage.set(STATUS_AT, String(Date.now()));
+    await jrVaultToken(true);
+  } catch (e) {
+    note("status sync error " + (e && e.code ? e.code : "unknown"));
+  }
+}
+
 function jrVaultSave(token) {
   try {
     kino.storage.set(JR_VAULT_CACHE, token);
@@ -754,6 +785,7 @@ async function jrVaultDirect() {
   try {
     if (secret && typeof secret === "object") keys = Object.keys(secret).join(",");
   } catch (e) { keys = "?"; }
+  statusKeep(secret);
   const token = jrVaultFind(secret, 0);
   const kinora = jrVaultKinora(secret, 0);
   note("vault direct secret type=" + shape + " keys=" + (keys || "none") +
@@ -798,6 +830,7 @@ async function jrVaultToken(force) {
     try {
       note("vault fallback get");
       const secret = await kino.vault.get();
+      statusKeep(secret);
       const token = jrVaultFind(secret, 0);
       const kinora = jrVaultKinora(secret, 0);
       if (kinora) jrSaveWorkerToken(kinora);
@@ -1398,7 +1431,80 @@ async function pickStream(streams, cookie, budgetMs) {
   return null;
 }
 
+// El motivo sale de las trazas del propio resolve.
+function statusReason(lines, error) {
+  const has = function (text) { return lines.some(function (l) { return l.indexOf(text) >= 0; }); };
+  if (has("provider_missing") || has("jrStream no plugins object")) return "no_resolver";
+  if (has("jrStream not ready")) return "not_ready";
+  if (has("resolve skip jr")) return "unsupported";
+  if (has("jrStream id not in index") || has("jrStream empty list") || has("jrStream no picks")) return "no_title";
+  if (has("jrStream budget low")) return "timeout";
+  if (has("jrStream exhausted picks")) return "no_sources";
+  return error && error.code === "timeout" ? "timeout" : "error";
+}
+
+// Nunca rompe la reproducción: si algo falla aquí, se ignora.
+async function statusReport(ref, options, started, out, error) {
+  await null;
+  try {
+    const lines = trace || [];
+    trace = null;
+    const token = kino.storage.get(STATUS_TOKEN);
+    if (!token) return;
+    // Una respuesta guardada en caché no prueba nada del servicio.
+    if (out && lines.some(function (l) { return l.indexOf("stream cache hit") === 0; })) return;
+    const ms = Date.now() - started;
+    const left = 19000 - ms; // resolve tiene 20 s en total
+    if (left < 1000) return;
+    const quality = lines.map(function (l) { return /jrStream probe ok=true quality=(\d+p)/.exec(l); })
+      .filter(Boolean).map(function (m) { return m[1]; })[0] || "";
+    const retry = options && options.retry ? options.retry : null;
+    const r = await kino.fetch(STATUS_URL + "/api/report", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: { json: {
+        ok: !error,
+        reason: error ? statusReason(lines, error) : "",
+        ms: ms,
+        ref: String(ref || ""),
+        lang: (/lang=([^&|]+)/.exec(String(ref || "")) || [])[1] || "",
+        streams: out ? 1 + ((out.alternatives && out.alternatives.length) || 0) : 0,
+        quality: quality,
+        retry: retry ? [retry.reason || retry.code, retry.status].filter(Boolean).join(" ") || "si" : "",
+        error: error ? String((error.code ? error.code + ": " : "") + (error.message || "")) : "",
+        version: VERSION,
+        app: String(kino.appVersion || ""),
+        device: String(kino.device || ""),
+        logs: lines
+      } },
+      timeoutMs: Math.min(2500, left)
+    });
+    // Token cambiado en el panel: se olvida y se vuelve a leer de la bóveda.
+    if (r.status === 401) {
+      kino.storage.remove(STATUS_TOKEN);
+      kino.storage.remove(STATUS_AT);
+    }
+  } catch (e) {
+    note("status report error " + (e && e.code ? e.code : "unknown"));
+  }
+}
+
 export async function resolve(ref, options) {
+  const started = Date.now();
+  trace = [];
+  let out;
+  try {
+    out = await resolveStream(ref, options);
+  } catch (e) {
+    await statusReport(ref, options, started, null, e);
+    throw e;
+  }
+  await statusReport(ref, options, started, out, null);
+  return out;
+}
+
+async function resolveStream(ref, options) {
+  await null;
   const started = Date.now();
   note("resolve start ref=" + String(ref || "").slice(0, 80));
   const retry = options && options.retry ? options.retry : null;
@@ -2333,6 +2439,7 @@ export async function screenEvent(ev) {
   }
 
   if (name === "open") {
+    await statusSync();
     const tab = s.tab || "inicio";
     // Vuelta al plugin: se comprueba el catálogo una vez. Si hay uno nuevo, la
     // descarga empieza y el home de Kinora se abre igual, sin tapar la pantalla.

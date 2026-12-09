@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.31";
+const VERSION = "4.7.33";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -1190,71 +1190,54 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         note("jrStream budget low leftMs=" + leftMs());
         break;
       }
-      try {
-        note("jrStream resolver call i=" + i);
-        const out = await kino.plugins.call("resolver", "resolve", { url: picks[i].url });
-        const url = out && typeof out === "object"
-          ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
-          : "";
-        note("jrStream resolver url present=" + (url ? "yes" : "no") + " mime=" + (out && out.mime));
-        if (!url) continue;
-        let mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
-        let probe;
-        if (mime === MP4) {
-          probe = await probeMedia(url, MP4, 3500);
-        } else {
-          try {
-            const headers = Object.assign({}, HLS_HEADERS);
-            const r = await kino.fetch(url, { headers: headers, maxBytes: 20000, timeoutMs: 3500 });
-            if (!r.ok) {
-              note("master http " + r.status);
-              probe = { ok: false, quality: "" };
-            } else {
-              const text = r.text();
-              const preview = String(text || "").slice(0, 120).replace(/\s+/g, " ");
-              note("master preview=" + JSON.stringify(preview));
-              // Sniff: el resolver puede entregar un MP4 sin extensión ni mime.
-              if (text.indexOf("ftyp") >= 0 && text.indexOf("#EXT") < 0) {
-                mime = MP4;
-                probe = { ok: true, quality: "" };
-                note("master detected=mp4");
-              } else {
-                const re = /RESOLUTION=(\d+)x(\d+)/g;
-                let m; let best = 0;
-                while ((m = re.exec(text)) !== null) {
-                  const h = Number(m[2]);
-                  if (h > best) best = h;
-                }
-                const isHls = text.indexOf("#EXT") >= 0;
-                probe = isHls ? { ok: true, quality: best ? best + "p" : "", subs: hlsSubs(text, url) } : { ok: false, quality: "" };
-                note("master http " + r.status + " quality " + (best ? best + "p" : "unknown") + " hls_subs=" + ((probe.subs && probe.subs.length) || 0));
-              }
-            }
-          } catch (e) {
-            note("master fetch error " + (e && e.code ? e.code : "unknown"));
-            probe = { ok: false, quality: "" };
-          }
+      let out = null;
+      let url = "";
+      let mime = HLS;
+      let probe = null;
+      // Un 403 puede ser un enlace vencido: se pide la copia otra vez al
+      // resolutor (enlace nuevo) antes de pasar a la siguiente.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0 && leftMs() < 2500) break;
+        try {
+          note("jrStream resolver call i=" + i + (attempt ? " retry" : ""));
+          out = await kino.plugins.call("resolver", "resolve", { url: picks[i].url });
+          url = out && typeof out === "object"
+            ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
+            : "";
+          note("jrStream resolver url present=" + (url ? "yes" : "no") + " mime=" + (out && out.mime));
+          if (!url) break;
+          mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
+          probe = await probeMaster(url, mime, 2000);
+          if (probe.mime) mime = probe.mime;
+        } catch (e) {
+          note("jr resolver error " + (e && e.code ? e.code : "unknown"));
+          probe = null;
+          break;
         }
-        note("jrStream probe ok=" + (probe && probe.ok) + " quality=" + (probe && probe.quality));
-        if (!probe.ok) continue;
-        served += 1;
-        // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
-        const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS, label: "JuanResolve " + served };
-        // Subtítulos del servidor: los del resolutor y los que declare su HLS.
-        const own = mergeSubs(providerSubs(out && out.subtitles), Array.isArray(probe.subs) ? probe.subs : []);
-        if (own.length) {
-          entry.subtitles = own;
-          note("jrStream server subs=" + own.length);
-        }
-        if (!main) {
-          main = entry;
-          note("jrStream main set");
-        } else {
-          alternatives.push(entry);
-          note("jrStream alternative added total=" + alternatives.length);
-        }
-      } catch (e) {
-        note("jr resolver error " + (e && e.code ? e.code : "unknown"));
+        if (probe.ok || probe.status !== 403) break;
+        note("master 403 retry i=" + i);
+      }
+      if (probe) note("jrStream probe ok=" + probe.ok + " quality=" + probe.quality);
+      if (!probe || !probe.ok) continue;
+      served += 1;
+      // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
+      const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS, label: "JuanResolve " + served };
+      // Subtítulos del servidor: los del resolutor y los que declare su HLS.
+      const own = mergeSubs(providerSubs(out && out.subtitles), Array.isArray(probe.subs) ? probe.subs : []);
+      if (own.length) {
+        entry.subtitles = own;
+        note("jrStream server subs=" + own.length);
+      }
+      if (!main) {
+        main = entry;
+        note("jrStream main set");
+      } else {
+        alternatives.push(entry);
+        note("jrStream alternative added total=" + alternatives.length);
+      }
+      if (main && leftMs() < 6000) {
+        note("jrStream alternatives skipped leftMs=" + leftMs());
+        break;
       }
     }
     if (main) {
@@ -1404,6 +1387,42 @@ async function bestQuality(url, cookie, timeoutMs) {
 
 
 // Comprueba que la direccion responda antes de entregarsela al reproductor.
+// Lee la lista maestra y devuelve la calidad. status=403 permite reintentar.
+async function probeMaster(url, mime, timeoutMs) {
+  if (mime === MP4) {
+    const p = await probeMedia(url, MP4, timeoutMs);
+    return { ok: p.ok, quality: p.quality, subs: [], status: 0, mime: MP4 };
+  }
+  try {
+    const r = await kino.fetch(url, { headers: Object.assign({}, HLS_HEADERS), maxBytes: 20000, timeoutMs: timeoutMs || 2000 });
+    if (!r.ok) {
+      note("master http " + r.status);
+      return { ok: false, quality: "", subs: [], status: r.status, mime: HLS };
+    }
+    const text = r.text();
+    const preview = String(text || "").slice(0, 120).replace(/\s+/g, " ");
+    note("master preview=" + JSON.stringify(preview));
+    // Sniff: el resolver puede entregar un MP4 sin extensión ni mime.
+    if (text.indexOf("ftyp") >= 0 && text.indexOf("#EXT") < 0) {
+      note("master detected=mp4");
+      return { ok: true, quality: "", subs: [], status: r.status, mime: MP4 };
+    }
+    const re = /RESOLUTION=(\d+)x(\d+)/g;
+    let m; let best = 0;
+    while ((m = re.exec(text)) !== null) {
+      const h = Number(m[2]);
+      if (h > best) best = h;
+    }
+    const isHls = text.indexOf("#EXT") >= 0;
+    const subs = isHls ? hlsSubs(text, url) : [];
+    note("master http " + r.status + " quality " + (best ? best + "p" : "unknown") + " hls_subs=" + (subs.length || 0));
+    return { ok: isHls, quality: best ? best + "p" : "", subs: subs, status: r.status, mime: HLS };
+  } catch (e) {
+    note("master fetch error " + (e && e.code ? e.code : "unknown"));
+    return { ok: false, quality: "", subs: [], status: 0, mime: HLS };
+  }
+}
+
 async function probeMedia(url, mime, timeoutMs) {
   if (mime !== MP4) return bestQuality(url, null, timeoutMs);
   try {
@@ -1633,7 +1652,16 @@ async function jrSubs(id, season, episode, imdb) {
   const key = String(id || imdb) + ":" + (season || "") + ":" + (episode || "");
   const cached = subsCache.get(key);
   if (cached && Date.now() - cached.at < SUBS_CACHE_MS) return cached.list;
-  const u = new URL(BASE + "/api/subs");
+  // El Worker pone la sesión de Kinora: la web responde 403 visit_required
+  // a una petición sin sesión.
+  const worker = proxyBase();
+  const token = credential();
+  if (!worker || !token) {
+    note("subs sin worker o token");
+    return [];
+  }
+  const u = new URL(worker + "/subs");
+  u.searchParams.set("t", token);
   u.searchParams.set("media", season ? "tv" : "movie");
   if (id) u.searchParams.set("id", String(id));
   if (imdb) u.searchParams.set("imdb", String(imdb));
@@ -1642,15 +1670,11 @@ async function jrSubs(id, season, episode, imdb) {
     u.searchParams.set("season", String(season));
     u.searchParams.set("episode", String(episode));
   }
-  const headers = {
-    Accept: "application/json", Origin: BASE, Referer: BASE + "/",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-  };
   let data = null;
   try {
-    const r = await kino.fetch(u.toString(), { headers: headers, timeoutMs: 3500 });
+    const r = await kino.fetch(u.toString(), { timeoutMs: 6000, maxBytes: 200000 });
     if (!r.ok) {
-      note("subs http " + r.status);
+      note("subs worker http " + r.status);
       return [];
     }
     data = await r.json();
@@ -1672,7 +1696,7 @@ async function jrSubs(id, season, episode, imdb) {
     seen[file] = true;
     out.push({
       lang: String(s.language || "es").slice(0, 16),
-      url: BASE + "/api/subs/download?file_id=" + encodeURIComponent(file),
+      url: worker + "/subs/file?t=" + encodeURIComponent(token) + "&file_id=" + encodeURIComponent(file),
       format: "vtt",
       label: String(s.label || s.language || "Subtítulo").slice(0, 60) || undefined
     });

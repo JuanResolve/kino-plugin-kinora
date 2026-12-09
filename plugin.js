@@ -1749,44 +1749,69 @@ function finishJr() {
     note("finishJr no meta");
     return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
   }
-  note("finishJr meta version=" + meta.version + " parts=" + meta.parts + " done=" + meta.done);
+  if (meta.indexed) {
+    note("finishJr already indexed");
+    return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
+  }
+  if (!meta.finishCursor) meta.finishCursor = 0;
+  const cursor = Number(meta.finishCursor) || 0;
+  note("finishJr meta version=" + meta.version + " parts=" + meta.parts + " done=" + meta.done + " cursor=" + cursor);
+  const chunkSize = 8;
+  const end = Math.min(cursor + chunkSize, Number(meta.parts) || 0);
+  // Reinicio limpio al empezar.
+  if (cursor === 0) {
+    try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
+    try { kino.storage.remove(JR_SEARCH); } catch (e) { /* nada */ }
+    jrIndexMem = null;
+  }
   try {
-    const index = {};
-    const lines = [];
-    let totalTitles = 0;
-    for (let n = 0; n < meta.parts; n += 1) {
+    let index = {};
+    try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) { index = {}; }
+    let searchLines = [];
+    try {
+      const raw = kino.storage.get(JR_SEARCH);
+      if (typeof raw === "string" && raw) searchLines = raw.split("\n");
+    } catch (e) { searchLines = []; }
+    for (let n = cursor; n < end; n += 1) {
       const doc = jrDoc(n);
       const titles = doc && doc.titles ? doc.titles : {};
       let partCount = 0;
       for (const key in titles) {
-        if (Object.prototype.hasOwnProperty.call(titles, key)) { index[key] = n; partCount += 1; totalTitles += 1; }
+        if (Object.prototype.hasOwnProperty.call(titles, key)) { index[key] = n; partCount += 1; }
       }
       const rows = doc && doc.meta ? doc.meta : {};
       for (const key in rows) {
         if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
         const row = rows[key];
         if (!Array.isArray(row) || !row[0]) continue;
-        lines.push(key + "\t" + (row[2] === "s" ? "s" : "m") + "\t" + foldText(row[0]));
+        searchLines.push(key + "\t" + (row[2] === "s" ? "s" : "m") + "\t" + foldText(row[0]));
       }
       note("finishJr part " + n + " titles=" + partCount);
     }
     kino.storage.set(JR_INDEX, JSON.stringify(index));
     jrIndexMem = index;
-    // Índice de búsqueda compacto: search() ya no recorre las partes.
     try {
-      kino.storage.set(JR_SEARCH, lines.join("\n"));
-      note("finishJr search index lines=" + lines.length);
+      kino.storage.set(JR_SEARCH, searchLines.join("\n"));
+      note("finishJr search index lines=" + searchLines.length);
     } catch (e2) {
       note("finishJr search index too big");
       try { kino.storage.remove(JR_SEARCH); } catch (e3) { /* nada */ }
     }
-    meta.indexed = true;
+    meta.finishCursor = end;
+    if (end >= (Number(meta.parts) || 0)) {
+      meta.indexed = true;
+      meta.finishCursor = 0;
+      jrSaveMeta(meta);
+      note("finishJr index built keys=" + Object.keys(index).length);
+      return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
+    }
     jrSaveMeta(meta);
-    note("finishJr index built keys=" + Object.keys(index).length + " totalTitles=" + totalTitles);
+    note("finishJr chunk done cursor=" + end);
+    return { state: {} };
   } catch (e) {
     note("finishJr error code=" + (e && e.code ? e.code : "unknown") + " msg=" + (e && e.message ? e.message : ""));
+    return { state: { error: "La descarga se interrumpió. Inténtalo de nuevo." } };
   }
-  return { state: { error: null, jrPhase: null, jrAuth: 0 }, toast: "Catálogo actualizado", toastEn: "Catalogue updated" };
 }
 
 function logoNode() {
@@ -2133,7 +2158,8 @@ export async function screen(ctx) {
 
 // La descarga avanza solo mientras la pantalla está abierta.
 function withTick(root) {
-  if (!jrReady() && jrMeta()) root.every = { ms: 1000, event: "jr_tick" };
+  const meta = jrMeta();
+  if (meta && (!jrReady() || !meta.indexed)) root.every = { ms: 1000, event: "jr_tick" };
   return root;
 }
 

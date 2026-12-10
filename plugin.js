@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.8.0";
+const VERSION = "4.8.1";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -1862,10 +1862,18 @@ async function resolveStream(ref, options) {
       streamCache.delete(base);
     }
   }
-  // Plus primero: solo entrega una URL ya resuelta por la red de contribución.
+  // Plus primero: entrega una URL ya resuelta o un hand-off a Ultra.
   if (!plain) {
     const plus = await plusTry(base, forcedLang);
-    if (plus) {
+    if (plus && plus.external) {
+      const plusOut = {
+        url: "", external: { protocol: plus.protocol, ref: plus.ref },
+        expiresInSeconds: 7200, label: "Ultra"
+      };
+      note("stream mode=plus-ultra total_ms=" + (Date.now() - started));
+      return plusOut;
+    }
+    if (plus && plus.url) {
       const plusOut = {
         url: plus.url, mime: plus.mime, expiresInSeconds: 7200,
         headers: plus.headers, label: plus.label
@@ -2219,9 +2227,9 @@ async function wizardView(step, ctx) {
   };
 }
 
-// Puerta de Plus: solo adelanta una URL cuando Plus ya la tiene en caché.
-// Un hand-off (Ultra) se ignora y se sigue con el catálogo actual, así el
-// respaldo Standard nunca depende de que Ultra esté instalada.
+// Puerta de Plus: adelanta una URL ya resuelta o un hand-off a Ultra (protocol + ref).
+// El hand-off lo entrega Kino a la app Ultra. Si Ultra falla, el usuario vuelve
+// a intentar o elige Standard.
 async function plusTry(ref, lang) {
   if (jrMethod() !== "plus-ultra") return null;
   try {
@@ -2246,7 +2254,11 @@ async function plusTry(ref, lang) {
       note("plus resolve ok");
       return { url: a.url, mime: HLS, headers: headers, label: "Plus" };
     }
-    note("plus resolve handoff (sigue Standard)");
+    if (a && a.protocol && a.ref) {
+      note("plus resolve handoff");
+      return { external: true, protocol: String(a.protocol), ref: String(a.ref) };
+    }
+    note("plus resolve no result");
   } catch (e) {
     note("plus resolve " + (e && e.code ? e.code : "unavailable"));
   }

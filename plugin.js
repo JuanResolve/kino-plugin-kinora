@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.39";
+const VERSION = "4.8.0";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -21,6 +21,11 @@ const JR_DEFAULT = "https://juanresolve.juandiscordrpc.workers.dev";
 const JR_DONATE = "https://ko-fi.com/JuandreXter#checkoutModal";
 const JR_TOKEN = "jr.token";
 const JR_META = "jr.meta";
+// Pared "Elegir método de conexión" (PLAN-ULTRA §3). El método y el paso del
+// asistente se guardan aparte del catálogo: sobreviven a una actualización.
+const PLUS_REPO = "JuanResolve/kino-plugin-juanresolve-plus";
+const JR_METHOD = "jr.method";
+const JR_WSTEP = "jr.wstep";
 const JR_INDEX = "jr.index";
 const JR_PART = "jr.part.";
 const JR_PACK = "gz1";
@@ -1857,6 +1862,19 @@ async function resolveStream(ref, options) {
       streamCache.delete(base);
     }
   }
+  // Plus primero: solo entrega una URL ya resuelta por la red de contribución.
+  if (!plain) {
+    const plus = await plusTry(base, forcedLang);
+    if (plus) {
+      const plusOut = {
+        url: plus.url, mime: plus.mime, expiresInSeconds: 7200,
+        headers: plus.headers, label: plus.label
+      };
+      streamCache.set(base, { at: Date.now(), stream: plusOut, ids: [] });
+      note("stream mode=plus total_ms=" + (Date.now() - started));
+      return plusOut;
+    }
+  }
   const parts = base.split(":");
   note("resolve parts=" + JSON.stringify(parts));
   let data;
@@ -2049,6 +2067,190 @@ function compactRows(rows) {
 async function heroLangs(hero) {
   // Sin camino de Kinora: no se consultan idiomas disponibles.
   return [];
+}
+
+// --------------------------- Método de conexión ---------------------------
+
+function jrMethod() {
+  try { return String(kino.storage.get(JR_METHOD) || ""); } catch (e) { return ""; }
+}
+
+function jrMethodSave(method) {
+  try {
+    kino.storage.set(JR_METHOD, method);
+    kino.storage.set(JR_WSTEP, method === "plus-ultra" ? "1" : "4");
+  } catch (e) { /* sin espacio */ }
+}
+
+function jrWizardStep() {
+  try { return Number(kino.storage.get(JR_WSTEP)) || 0; } catch (e) { return 0; }
+}
+
+function jrWizardSave(step) {
+  try { kino.storage.set(JR_WSTEP, String(step)); } catch (e) { /* sin espacio */ }
+}
+
+// Plus está instalado: Kino lo dice en `installed` (solo repos de `recommends`).
+function plusInstalled(ctx) {
+  try { return !!(ctx && ctx.installed && ctx.installed[PLUS_REPO] === true); } catch (e) { return false; }
+}
+
+// Plus terminó su propia configuración. Kino lo recuerda; si no hay Kino 0.9.91,
+// el paso se puede saltar con Continuar sin romper nada.
+async function plusReady() {
+  try {
+    if (!kino.plugins || typeof kino.plugins.setupStatus !== "function") return false;
+    const st = await kino.plugins.setupStatus(PLUS_REPO);
+    return !!(st && st.ready === true);
+  } catch (e) {
+    return false;
+  }
+}
+
+function methodCard(key, title, titleEn, noteText, noteEn, event) {
+  return {
+    type: "Column", key: key, gap: 8, radius: "medium", background: "surface",
+    padding: { compact: 16, expanded: 24 }, onTap: event,
+    children: [
+      { type: "Text", key: key + "_t", text: title, textEn: titleEn, style: "h5" },
+      { type: "Text", key: key + "_n", text: noteText, textEn: noteEn, color: "muted" }
+    ]
+  };
+}
+
+function methodWall() {
+  return {
+    type: "Scaffold", key: "kinora_method",
+    appBar: {
+      type: "AppBar", key: "kinora_method_appbar", mergeWithKinoBar: true, dense: true,
+      leading: {
+        type: "IconButton", key: "kinora_method_close", icon: "close",
+        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true }
+      }
+    },
+    body: {
+      type: "SingleChildScrollView", key: "kinora_method_scroll",
+      children: [{
+        type: "Column", key: "kinora_method_col", gap: 16,
+        padding: { compact: 24, expanded: 48 }, crossAxisAlignment: "stretch",
+        children: [
+          {
+            type: "Text", key: "kinora_method_title",
+            text: "Elegir método de conexión", textEn: "Choose connection method", style: "h1"
+          },
+          {
+            type: "Text", key: "kinora_method_intro",
+            text: "Este plugin usa JuanResolve. Para mejorar tu experiencia y la de otros usuarios puedes elegir un método de conexión mejor.",
+            textEn: "This plugin uses JuanResolve. To improve your experience and other people's, you can choose a better connection method.",
+            color: "secondary"
+          },
+          {
+            type: "Text", key: "kinora_method_rec",
+            text: "Se recomienda usar Plus+Ultra", textEn: "Plus+Ultra is recommended", color: "error"
+          },
+          methodCard(
+            "kinora_method_plus", "Plus+Ultra", "Plus+Ultra",
+            "Plus y Ultra se conectan para recibir y dar contribuciones de resolve, más efectivo y seguro",
+            "Plus and Ultra connect to give and receive resolve contributions; more effective and safer",
+            "kinora_method_plus"
+          ),
+          methodCard(
+            "kinora_method_standard", "Standard", "Standard",
+            "Standard usa solo catálogo de la nube, lento y poco fiable",
+            "Standard uses only the cloud catalogue: slow and unreliable",
+            "kinora_method_standard"
+          ),
+          {
+            type: "Text", key: "kinora_method_footer",
+            text: "Siempre se usará de respaldo Standard",
+            textEn: "Standard is always used as a fallback", color: "error"
+          }
+        ]
+      }]
+    }
+  };
+}
+
+async function wizardView(step, ctx) {
+  const installed = plusInstalled(ctx);
+  const ready = step === 2 ? await plusReady() : false;
+  const kids = [];
+  if (step === 1) {
+    kids.push({ type: "Text", key: "kinora_wiz_title", text: "Paso 1: Instala Plus", textEn: "Step 1: Install Plus", style: "h1" });
+    if (installed) {
+      kids.push({ type: "Text", key: "kinora_wiz_text", text: "Ya tienes instalado Plus, presiona continuar", textEn: "Plus is installed, press continue", color: "secondary" });
+      kids.push({ type: "ElevatedButton", key: "kinora_wiz_next", labelText: "Continuar", labelTextEn: "Continue", onPressed: { event: "kinora_wiz_next" } });
+    } else {
+      kids.push({ type: "Text", key: "kinora_wiz_text", text: "Descarga el plugin JuanResolve Plus para que todos los plugins que usen este servicio funcionen perfectamente", textEn: "Download the JuanResolve Plus plugin so every plugin using this service works properly", color: "secondary" });
+      kids.push({ type: "ElevatedButton", key: "kinora_wiz_install", labelText: "Instalar", labelTextEn: "Install", onPressed: { go: { installPlugin: { repo: PLUS_REPO } } } });
+    }
+  } else if (step === 2) {
+    kids.push({ type: "Text", key: "kinora_wiz_title", text: "Paso 2: Configura Plus", textEn: "Step 2: Set up Plus", style: "h1" });
+    if (ready) {
+      kids.push({ type: "Text", key: "kinora_wiz_text", text: "Plus+Ultra ya está configurado, presiona Continuar", textEn: "Plus+Ultra is set up, press Continue", color: "secondary" });
+      kids.push({ type: "ElevatedButton", key: "kinora_wiz_next", labelText: "Continuar", labelTextEn: "Continue", onPressed: { event: "kinora_wiz_next" } });
+    } else {
+      kids.push({ type: "Text", key: "kinora_wiz_text", text: "Presiona \"Configurar\", abre Plus e instala Ultra", textEn: "Press \"Set up\", open Plus and install Ultra", color: "secondary" });
+      kids.push({ type: "ElevatedButton", key: "kinora_wiz_setup", labelText: "Configurar", labelTextEn: "Set up", onPressed: { event: "kinora_wiz_setup" } });
+      // Sin Kino 0.9.91 no hay forma de configurar Plus: se puede seguir igual.
+      kids.push({ type: "Button", variant: "secondary", key: "kinora_wiz_skip", labelText: "Continuar", labelTextEn: "Continue", onPressed: { event: "kinora_wiz_next" } });
+    }
+  } else {
+    kids.push({ type: "Text", key: "kinora_wiz_title", text: "Paso 3: Respaldo Standard", textEn: "Step 3: Standard fallback", style: "h1" });
+    kids.push({ type: "Text", key: "kinora_wiz_text", text: "Si falla Plus+Ultra, se usará Standard como respaldo. Descarga el catálogo", textEn: "If Plus+Ultra fails, Standard is used as a fallback. Download the catalogue", color: "secondary" });
+    kids.push({ type: "ElevatedButton", key: "kinora_wiz_done", labelText: "Descargar catálogo", labelTextEn: "Download catalogue", onPressed: { event: "kinora_wiz_done" } });
+  }
+  return {
+    type: "Scaffold", key: "kinora_wizard",
+    appBar: {
+      type: "AppBar", key: "kinora_wizard_appbar", mergeWithKinoBar: true, dense: true,
+      leading: {
+        type: "IconButton", key: "kinora_wizard_close", icon: "close",
+        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true }
+      }
+    },
+    body: {
+      type: "SingleChildScrollView", key: "kinora_wizard_scroll",
+      children: [{
+        type: "Column", key: "kinora_wizard_col", gap: 16,
+        padding: { compact: 24, expanded: 48 }, crossAxisAlignment: "stretch", children: kids
+      }]
+    }
+  };
+}
+
+// Puerta de Plus: solo adelanta una URL cuando Plus ya la tiene en caché.
+// Un hand-off (Ultra) se ignora y se sigue con el catálogo actual, así el
+// respaldo Standard nunca depende de que Ultra esté instalada.
+async function plusTry(ref, lang) {
+  if (jrMethod() !== "plus-ultra") return null;
+  try {
+    if (!kino.plugins || typeof kino.plugins.call !== "function") return null;
+    const parts = String(ref).split(":");
+    const tv = parts[0] === "tv";
+    const a = await kino.plugins.call("plus", "resolve", {
+      ref: ref,
+      lang: lang || "es-MX",
+      isTv: tv,
+      season: tv ? Number(parts[2]) || undefined : undefined,
+      episode: tv ? Number(parts[3]) || undefined : undefined
+    });
+    if (a && typeof a.url === "string" && a.url) {
+      let headers = HLS_HEADERS;
+      if (typeof a.headers === "string" && a.headers) {
+        try {
+          const parsed = JSON.parse(a.headers);
+          if (parsed && typeof parsed === "object") headers = parsed;
+        } catch (e) { /* se usan los headers de siempre */ }
+      }
+      note("plus resolve ok");
+      return { url: a.url, mime: HLS, headers: headers, label: "Plus" };
+    }
+    note("plus resolve handoff (sigue Standard)");
+  } catch (e) {
+    note("plus resolve " + (e && e.code ? e.code : "unavailable"));
+  }
+  return null;
 }
 
 function activationScreen(s) {
@@ -2555,6 +2757,14 @@ export async function screen(ctx) {
       jrChecked: true, jrPhase: "locked", error: jrVaultMessage(reason)
     }));
   }
+  // Pared "Elegir método de conexión": una sola vez, antes del catálogo.
+  const method = jrMethod();
+  if (!method) return methodWall();
+  if (method === "plus-ultra") {
+    const step = jrWizardStep();
+    if (step >= 1 && step <= 3) return await wizardView(step, ctx);
+  }
+
   const tv = !!ctx && ctx.device === "tv";
   let active = "inicio";
   for (let i = 0; i < TABS.length; i += 1) if (TABS[i].value === s.tab) active = s.tab;
@@ -2701,6 +2911,37 @@ export async function screenEvent(ev) {
       if (code === "no_catalog") return { state: { jrPhase: "maintenance", jrChecked: true, error: null } };
       return { state: { jrPhase: "locked", jrChecked: true, error: jrVaultMessage(code) } };
     }
+  }
+
+  // Pared de método y asistente de tres pasos.
+  if (name === "kinora_method_standard") {
+    jrMethodSave("standard");
+    note("method standard");
+    return { state: {}, toast: "Standard", toastEn: "Standard" };
+  }
+  if (name === "kinora_method_plus") {
+    jrMethodSave("plus-ultra");
+    note("method plus-ultra");
+    return { state: {} };
+  }
+  if (name === "kinora_wiz_next") {
+    jrWizardSave(Math.min(3, Math.max(1, jrWizardStep()) + 1));
+    return { state: {} };
+  }
+  if (name === "kinora_wiz_setup") {
+    try {
+      if (!kino.plugins || typeof kino.plugins.setup !== "function") throw { code: "not_available" };
+      await kino.plugins.setup(PLUS_REPO);
+      return { state: {}, toast: "Configuración de Plus iniciada", toastEn: "Plus setup started" };
+    } catch (e) {
+      note("plus setup " + (e && e.code ? e.code : "unavailable"));
+      return { state: {}, toast: "No se pudo abrir Plus. Usa Continuar.", toastEn: "Could not open Plus. Use Continue." };
+    }
+  }
+  if (name === "kinora_wiz_done") {
+    jrWizardSave(4);
+    note("wizard done");
+    return { state: {}, toast: "Descargando catálogo", toastEn: "Downloading catalogue" };
   }
 
   // Código de un solo uso (respaldo cuando la bóveda no entrega el secreto).

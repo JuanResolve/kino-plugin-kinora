@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.38";
+const VERSION = "4.7.39";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -1838,8 +1838,23 @@ async function resolveStream(ref, options) {
   if (!(options && options.retry)) {
     const cached = streamCache.get(base);
     if (cached && Date.now() - cached.at < STREAM_CACHE_MS) {
-      note("stream cache hit " + base);
-      return cached.stream;
+      // Una copia marcada despues de resolver no puede seguir como principal.
+      let stale = false;
+      if (Array.isArray(cached.ids) && cached.ids.length) {
+        const flags = await copiesGet(cached.ids, jrCode()).catch(function () { return null; });
+        if (flags && flags.copies) {
+          for (let i = 0; i < cached.ids.length; i += 1) {
+            const info = flags.copies[cached.ids[i]];
+            if (info && info.flagged) stale = true;
+          }
+        }
+      }
+      if (!stale) {
+        note("stream cache hit " + base);
+        return cached.stream;
+      }
+      note("stream cache stale (copia marcada) " + base);
+      streamCache.delete(base);
     }
   }
   const parts = base.split(":");
@@ -1879,7 +1894,11 @@ async function resolveStream(ref, options) {
       const merged = mergeSubs(Array.isArray(viaJr.subtitles) ? viaJr.subtitles : [], Array.isArray(subs) ? subs : []);
       if (merged.length) jrStreamOut.subtitles = merged;
       jrPanelSave(base, viaJr.copies || [{ id: copyId(viaJr.url), label: jrStreamOut.label }]);
-      streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
+      streamCache.set(base, {
+        at: Date.now(),
+        stream: jrStreamOut,
+        ids: (Array.isArray(viaJr.copies) ? viaJr.copies : []).map(function (c) { return c.id; })
+      });
       note("stream mode=jr lang=" + jrInfo.name + " subs=" + merged.length + " total_ms=" + (Date.now() - started));
       return jrStreamOut;
     }
@@ -2989,8 +3008,13 @@ export async function panelAction(event, ctx) {
     const flagAt = Number(res.flagAt) || 3;
     const count = Number(res.count) || 0;
     const text = res.flagged ? "Copia marcada · " + count + " reporte(s)" : "Reportes: " + count + " de " + flagAt;
+    // La copia marcada no se vuelve a abrir: se olvida el resolutor guardado.
+    if (res.flagged) streamCache.clear();
+    const other = !!(list && list.length > 1);
+    let message = res.instant ? "Copia marcada al instante." : (res.flagged ? "Copia marcada." : "Reporte enviado.");
+    if (res.flagged && other) message += " Al abrir el título otra vez se usa la segunda copia.";
     return {
-      message: res.instant ? "Copia marcada al instante." : (res.flagged ? "Copia marcada." : "Reporte enviado."),
+      message: message,
       patch: { report_status: { type: "status", text: text } }
     };
   }

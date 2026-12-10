@@ -42,7 +42,7 @@
     "package": "com.juanresolve.ultra",
     "apk": {
       "url": "https://github.com/JuanResolve/kino-plugin-juanresolve-plus/releases/download/ultra-v1.0.0/juanresolve-ultra.apk",
-      "sha256": "6cee29ffaeca679f5cd85b210674c8af826deebb0b0d651935a12936c651ae81",
+      "sha256": "e529e7e56d473554889f00ec60d2a650ed964f9b437a49b23c7fc651312e6c76",
       "label": "JuanResolve Ultra"
     }
   },

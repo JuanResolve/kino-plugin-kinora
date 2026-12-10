@@ -8,6 +8,11 @@ const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
 const VERSION = "4.8.1";
+const PLUS_VERSION = "1.0.0";
+const ULTRA_VERSION = "1.1.0";
+const KINORA_REPO = "JuanResolve/kino-plugin-kinora";
+const KINORA_BRANCH = "test";
+const PLUS_REPO = "JuanResolve/kino-plugin-juanresolve-plus";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -23,7 +28,6 @@ const JR_TOKEN = "jr.token";
 const JR_META = "jr.meta";
 // Pared "Elegir método de conexión" (PLAN-ULTRA §3). El método y el paso del
 // asistente se guardan aparte del catálogo: sobreviven a una actualización.
-const PLUS_REPO = "JuanResolve/kino-plugin-juanresolve-plus";
 const JR_METHOD = "jr.method";
 const JR_WSTEP = "jr.wstep";
 const JR_INDEX = "jr.index";
@@ -2751,9 +2755,93 @@ function subScreen(key, title, titleEn, nodes) {
   };
 }
 
+// ---- Comprobación obligatoria de actualizaciones ----
+let _updCache = { at: 0, required: false, items: [] };
+function cmpVer(a, b) {
+  const pa = String(a || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
+  const pb = String(b || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+async function fetchJson(url) {
+  try {
+    const r = await kino.fetch(url, { timeoutMs: 6000 });
+    if (!r || !r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
+}
+async function checkUpdates(force) {
+  const now = Date.now();
+  if (!force && now - _updCache.at < 120000) return _updCache;
+  const items = [];
+  // Kinora (rama test).
+  try {
+    const m = await fetchJson("https://raw.githubusercontent.com/" + KINORA_REPO + "/" + KINORA_BRANCH + "/kino-plugin.json");
+    if (m && m.version && cmpVer(m.version, VERSION)) {
+      items.push({ name: "Kinora", url: "https://raw.githubusercontent.com/" + KINORA_REPO + "/" + KINORA_BRANCH + "/kino-plugin.json" });
+    }
+  } catch (e) { /* ignorar */ }
+  // JuanResolve Plus.
+  try {
+    const m = await fetchJson("https://raw.githubusercontent.com/" + PLUS_REPO + "/main/kino-plugin.json");
+    if (m && m.version && cmpVer(m.version, PLUS_VERSION)) {
+      items.push({ name: "JuanResolve Plus", url: "https://raw.githubusercontent.com/" + PLUS_REPO + "/main/kino-plugin.json" });
+    }
+  } catch (e) { /* ignorar */ }
+  // JuanResolve Ultra: última release ultra-vX.Y.Z.
+  try {
+    const releases = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases");
+    if (Array.isArray(releases)) {
+      let latest = null;
+      for (let i = 0; i < releases.length; i += 1) {
+        const tag = String((releases[i] && releases[i].tag_name) || "");
+        const mm = tag.match(/^ultra-v(.+)$/);
+        if (mm && (!latest || cmpVer(mm[1], latest.ver))) latest = { ver: mm[1], tag: tag };
+      }
+      if (latest && cmpVer(latest.ver, ULTRA_VERSION)) {
+        const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
+        let assetUrl = null;
+        if (rel && Array.isArray(rel.assets)) {
+          for (let i = 0; i < rel.assets.length; i += 1) {
+            const n = String((rel.assets[i] && rel.assets[i].name) || "");
+            if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
+          }
+        }
+        if (assetUrl) items.push({ name: "JuanResolve Ultra", url: assetUrl });
+      }
+    }
+  } catch (e) { /* ignorar */ }
+  _updCache = { at: now, required: items.length > 0, items: items };
+  return _updCache;
+}
+function updateScreen(items) {
+  const children = [
+    { type: "Text", key: "upd_title", text: "Actualización requerida", textEn: "Update required", style: "h4" },
+    { type: "Text", key: "upd_body", text: "Hay una nueva versión disponible. Actualiza para continuar.", textEn: "A new version is available. Update to continue.", color: "muted" }
+  ];
+  for (let i = 0; i < (items || []).length; i += 1) {
+    const it = items[i];
+    children.push({ type: "Text", key: "upd_item_" + i, text: it.name, style: "body" });
+    children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: { go: { url: { href: it.url } } } });
+  }
+  children.push({ type: "Button", key: "upd_check", labelText: "Comprobar de nuevo", labelTextEn: "Check again", variant: "secondary", onPressed: "upd_check" });
+  return {
+    type: "Scaffold", key: "kinora_update_screen",
+    appBar: { type: "AppBar", key: "kinora_upd_appbar", mergeWithKinoBar: true, dense: true, title: "Actualización", titleEn: "Update" },
+    body: { type: "Column", key: "kinora_upd_body", padding: { compact: 24, expanded: 48 }, gap: 16, crossAxisAlignment: "center", children: children }
+  };
+}
+
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
   if (s.jrPhase) return activationScreen(s);
+  // Comprobación obligatoria de actualizaciones en cada apertura.
+  const upd = await checkUpdates(!!(s && s.updForce));
+  if (upd.required) return updateScreen(upd.items);
+
   // Con acceso, el home de Kinora se abre aunque el catálogo completo siga
   // descargándose; sin acceso, la bóveda decide si hay que activar.
   if (!jrToken()) {
@@ -2913,6 +3001,12 @@ async function loadTab(tab) {
 export async function screenEvent(ev) {
   const name = ev && ev.name ? String(ev.name) : "";
   const s = (ev && ev.state) || {};
+  if (name === "upd_check") {
+    _updCache = { at: 0, required: false, items: [] };
+    const upd = await checkUpdates(true);
+    if (upd.required) return { state: { updForce: false } };
+    return { state: { updForce: false }, toast: "Al día", toastEn: "Up to date" };
+  }
   let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
   if (typeof value === "string" && (value.charAt(0) === '"' || value.charAt(0) === "{")) {
     try { value = JSON.parse(value); } catch (e) { /* se deja como texto */ }

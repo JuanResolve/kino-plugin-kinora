@@ -42,8 +42,8 @@
   "externalResolver": {
     "package": "com.juanresolve.ultra",
     "apk": {
-      "url": "https://github.com/JuanResolve/kino-plugin-juanresolve-plus/releases/download/ultra-v1.1.0/juanresolve-ultra.apk",
-      "sha256": "77f9589ee8ef1429512478bb818ffb305a793e02f5780c6f9b5a046587615700",
+      "url": "https://github.com/JuanResolve/kino-plugin-juanresolve-plus/releases/download/ultra-v1.1.1/juanresolve-ultra.apk",
+      "sha256": "c481f2d864e8ce420c39f852d51f274cecb73e9b90c1e00adf2975b250e889f6",
       "label": "JuanResolve Ultra"
     }
   },

@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.8.6";
+const VERSION = "4.8.7";
 const PLUS_VERSION = "1.0.0";
 const ULTRA_VERSION = "0.0.0";
 const KINORA_REPO = "JuanResolve/kino-plugin-kinora";
@@ -2773,6 +2773,7 @@ async function fetchJson(url) {
   } catch (e) { return null; }
 }
 async function checkUpdates() {
+  note("upd check start");
   const items = [];
   // Kinora (rama test).
   try {
@@ -2800,6 +2801,7 @@ async function checkUpdates() {
       }
     }
   } catch (e) { /* ignorar */ }
+  note("upd check done required=" + (items.length > 0) + " n=" + items.length);
   return { required: items.length > 0, items: items };
 }
 function updateScreen(items) {
@@ -2821,6 +2823,7 @@ function updateScreen(items) {
 }
 
 export async function screen(ctx) {
+  note("screen start");
   const s = (ctx && ctx.state) || {};
   // Comprobación obligatoria de actualizaciones en cada apertura (antes que todo).
   const upd = await checkUpdates();

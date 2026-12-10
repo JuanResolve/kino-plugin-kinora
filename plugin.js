@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.8.4";
+const VERSION = "4.8.5";
 const PLUS_VERSION = "1.0.0";
 const ULTRA_VERSION = "0.0.0";
 const KINORA_REPO = "JuanResolve/kino-plugin-kinora";
@@ -2756,9 +2756,6 @@ function subScreen(key, title, titleEn, nodes) {
 }
 
 // ---- Comprobación obligatoria de actualizaciones ----
-let _updCache = { at: 0, required: false, items: [] };
-let _latestUltraVer = "";
-let _latestUltraUrl = "";
 function cmpVer(a, b) {
   const pa = String(a || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
   const pb = String(b || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
@@ -2775,9 +2772,7 @@ async function fetchJson(url) {
     return await r.json();
   } catch (e) { return null; }
 }
-async function checkUpdates(force) {
-  const now = Date.now();
-  if (!force && _updCache.at > 0 && now - _updCache.at < 120000) return _updCache;
+async function checkUpdates() {
   const items = [];
   // Kinora (rama test).
   try {
@@ -2793,55 +2788,19 @@ async function checkUpdates(force) {
       items.push({ name: "JuanResolve Plus", url: "https://raw.githubusercontent.com/" + PLUS_REPO + "/main/kino-plugin.json" });
     }
   } catch (e) { /* ignorar */ }
-  // JuanResolve Ultra: compara la versión publicada en el manifiesto de Kinora
-  // (enlace directo del APK) con la que el dispositivo tiene instalada.
+  // JuanResolve Ultra: compara la versión del manifiesto contra el mínimo 1.0.0.
   try {
     const manifest = await fetchJson("https://raw.githubusercontent.com/" + KINORA_REPO + "/" + KINORA_BRANCH + "/kino-plugin.json");
     const apkUrl = manifest && manifest.externalResolver && manifest.externalResolver.apk ? manifest.externalResolver.apk.url : "";
     if (apkUrl) {
       const mm = String(apkUrl).match(/ultra-v([^/]+)\//);
       const ver = mm ? mm[1] : "";
-      if (ver) {
-        _latestUltraVer = ver;
-        const stored = (function () { try { return String(kino.storage.get("jr.ultra.version") || ""); } catch (e) { return ""; } })();
-        if (cmpVer(ver, stored || "0.0.0")) {
-          _latestUltraUrl = String(apkUrl);
-          items.push({ name: "JuanResolve Ultra", url: _latestUltraUrl });
-        }
+      if (ver && cmpVer(ver, "1.0.0")) {
+        items.push({ name: "JuanResolve Ultra", url: String(apkUrl) });
       }
     }
   } catch (e) { /* ignorar */ }
-  // Respaldo: GitHub API.
-  if (!_latestUltraUrl) {
-    try {
-      const releases = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases");
-      if (Array.isArray(releases)) {
-        let latest = null;
-        for (let i = 0; i < releases.length; i += 1) {
-          const tag = String((releases[i] && releases[i].tag_name) || "");
-          const mm = tag.match(/^ultra-v(.+)$/);
-          if (mm && (!latest || cmpVer(mm[1], latest.ver))) latest = { ver: mm[1], tag: tag };
-        }
-        if (latest) {
-          _latestUltraVer = latest.ver;
-          const stored = (function () { try { return String(kino.storage.get("jr.ultra.version") || ""); } catch (e) { return ""; } })();
-          if (cmpVer(latest.ver, stored || "0.0.0")) {
-            const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
-            let assetUrl = null;
-            if (rel && Array.isArray(rel.assets)) {
-              for (let i = 0; i < rel.assets.length; i += 1) {
-                const n = String((rel.assets[i] && rel.assets[i].name) || "");
-                if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
-              }
-            }
-            if (assetUrl) { _latestUltraUrl = assetUrl; items.push({ name: "JuanResolve Ultra", url: assetUrl }); }
-          }
-        }
-      }
-    } catch (e) { /* ignorar */ }
-  }
-  _updCache = { at: now, required: items.length > 0, items: items };
-  return _updCache;
+  return { required: items.length > 0, items: items };
 }
 function updateScreen(items) {
   const children = [
@@ -2851,11 +2810,7 @@ function updateScreen(items) {
   for (let i = 0; i < (items || []).length; i += 1) {
     const it = items[i];
     children.push({ type: "Text", key: "upd_item_" + i, text: it.name, style: "body" });
-    if (it.name === "JuanResolve Ultra") {
-      children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: "upd_ultra" });
-    } else {
-      children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: { go: { url: { href: it.url } } } });
-    }
+    children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: { go: { url: { href: it.url } } } });
   }
   children.push({ type: "Button", key: "upd_check", labelText: "Comprobar de nuevo", labelTextEn: "Check again", variant: "secondary", onPressed: "upd_check" });
   return {
@@ -2868,7 +2823,7 @@ function updateScreen(items) {
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
   // Comprobación obligatoria de actualizaciones en cada apertura (antes que todo).
-  const upd = await checkUpdates(!!(s && s.updForce));
+  const upd = await checkUpdates();
   if (upd.required) return updateScreen(upd.items);
   if (s.jrPhase) return activationScreen(s);
 
@@ -3032,17 +2987,9 @@ export async function screenEvent(ev) {
   const name = ev && ev.name ? String(ev.name) : "";
   const s = (ev && ev.state) || {};
   if (name === "upd_check") {
-    _updCache = { at: 0, required: false, items: [] };
-    const upd = await checkUpdates(true);
+    const upd = await checkUpdates();
     if (upd.required) return { state: { updForce: false } };
     return { state: { updForce: false }, toast: "Al día", toastEn: "Up to date" };
-  }
-  if (name === "upd_ultra") {
-    try { kino.storage.set("jr.ultra.version", _latestUltraVer || ULTRA_VERSION); } catch (e) { /* sin espacio */ }
-    _updCache = { at: 0, required: false, items: [] };
-    const url = _latestUltraUrl;
-    if (url) return { state: { updForce: false }, go: { url: { href: url } } };
-    return { state: { updForce: false } };
   }
   let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
   if (typeof value === "string" && (value.charAt(0) === '"' || value.charAt(0) === "{")) {

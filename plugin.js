@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.37";
+const VERSION = "4.7.38";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -1310,20 +1310,63 @@ async function copiesReport(copy, reason) {
   }
 }
 
+// El panel es una pestaña aportada: Kino le da un ref opaco, no el del
+// título. Por eso las copias se guardan también por título.
+function panelTitleKey(context) {
+  if (!context) return "";
+  const title = String(context.title || "").trim().toLowerCase();
+  if (!title) return "";
+  return [String(context.kind || ""), title, String(context.year || ""),
+    String(context.season || ""), String(context.episode || "")].join("|");
+}
+
+function jrPanelStore(doc) {
+  try { kino.storage.set(JR_PANEL, JSON.stringify(doc)); } catch (e) { /* sin espacio */ }
+}
+
 function jrPanelSave(ref, copies) {
   if (!ref || !copies || !copies.length) return;
   const slim = copies.slice(0, 12).map(function (c) { return { id: c.id, label: String(c.label || "") }; });
-  try { kino.storage.set(JR_PANEL, JSON.stringify({ ref: ref, at: Date.now(), copies: slim })); } catch (e) { /* sin espacio */ }
+  let doc = null;
+  try { doc = JSON.parse(kino.storage.get(JR_PANEL) || "null"); } catch (e) { doc = null; }
+  if (!doc || doc.v !== 2 || !doc.map || typeof doc.map !== "object") doc = { v: 2, map: {} };
+  doc.last = { ref: ref, at: Date.now(), copies: slim };
+  const keys = Object.keys(doc.map);
+  if (keys.length > 20) {
+    keys.sort(function (a, b) { return Number(doc.map[a].at || 0) - Number(doc.map[b].at || 0); });
+    for (let i = 0; i < keys.length - 20; i += 1) delete doc.map[keys[i]];
+  }
+  jrPanelStore(doc);
 }
 
-function jrPanelLoad(ref) {
-  try {
-    const doc = JSON.parse(kino.storage.get(JR_PANEL) || "null");
-    if (!doc || doc.ref !== ref || !Array.isArray(doc.copies)) return null;
-    return doc.copies;
-  } catch (e) {
-    return null;
+function jrPanelLoad(context) {
+  let doc = null;
+  try { doc = JSON.parse(kino.storage.get(JR_PANEL) || "null"); } catch (e) { return null; }
+  if (!doc) return null;
+  if (doc.v !== 2) {
+    // Formato anterior: solo el último ref resuelto.
+    return Array.isArray(doc.copies) && Date.now() - Number(doc.at || 0) < 12 * 3600 * 1000 ? doc.copies : null;
   }
+  const key = panelTitleKey(context);
+  const hit = key && doc.map ? doc.map[key] : null;
+  if (hit && Array.isArray(hit.copies) && hit.copies.length &&
+      Date.now() - Number(hit.at || 0) < 12 * 3600 * 1000) return hit.copies;
+  const last = doc.last;
+  if (!last || !Array.isArray(last.copies) || !last.copies.length) return null;
+  const ref = baseRef(context && context.ref);
+  // El mismo título: el ref coincide tal cual.
+  if (ref && last.ref === ref) return last.copies;
+  // Sin título conocido: sirve el último título resuelto solo si la posición
+  // de reproducción cuadra con la hora en que se resolvió.
+  const position = context && typeof context.positionMs === "number" ? context.positionMs : null;
+  const drift = position === null ? 0 : Math.abs(Date.now() - (Number(last.at || 0) + position));
+  if (position === null && Date.now() - Number(last.at || 0) > 12 * 3600 * 1000) return null;
+  if (position !== null && drift > 15 * 60 * 1000) return null;
+  if (key) {
+    doc.map[key] = { at: Date.now(), copies: last.copies };
+    jrPanelStore(doc);
+  }
+  return last.copies;
 }
 
 function baseRef(ref) {
@@ -2896,8 +2939,8 @@ function panelReportsText(state, alt) {
 
 export async function panel(context) {
   panelContext = context || null;
-  const ref = baseRef(context && context.ref);
-  const list = jrPanelLoad(ref);
+  const list = jrPanelLoad(context);
+  note("panel ref=" + String((context && context.ref) || "") + " title=" + String((context && context.title) || "") + " copias=" + (list ? list.length : 0));
   const copy = panelCopy(context, list);
   const alt = list && list.length > 1 ? list.length - 1 : 0;
   const code = jrCode();
@@ -2930,8 +2973,7 @@ export async function panelAction(event, ctx) {
   const key = String((event && event.key) || "");
   const values = (event && event.values) || {};
   const context = ctx || panelContext || {};
-  const ref = baseRef(context.ref);
-  const list = jrPanelLoad(ref);
+  const list = jrPanelLoad(context);
   const copy = panelCopy(context, list);
 
   if (key === "report") {

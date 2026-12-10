@@ -24,6 +24,7 @@ La primera vez, abre la pantalla del plugin y pulsa **Activar**: toma tu token d
 - TV en vivo, subtítulos en línea y descargas.
 - Pantalla propia con logo, pestañas y menú de opciones.
 - Reproducción con Kino Resolver sobre el catálogo de JuanResolve (Perfil A: catálogo completo); si una copia no responde, sigue el camino habitual de Kinora.
+- **Reporte de copias** en el reproductor (botón *Copias*): muestra el ID de la copia que suena y cuántas alternativas hay, y deja reportarla con un motivo. Con 3 reportes de dispositivos distintos, la copia se usa solo si no queda otra. La sección *Ajustes* del panel muestra la versión y un campo «Código secreto»; el código lo valida el servidor, nunca el plugin.
 
 ## Acerca de
 

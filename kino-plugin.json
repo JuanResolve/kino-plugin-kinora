@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.7.36",
+  "version": "4.7.37",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -29,6 +29,11 @@
     "vault",
     "storageLarge"
   ],
+  "panel": {
+    "label": "Copias",
+    "labelEn": "Copies",
+    "icon": "copy"
+  },
   "consumes": {
     "resolver": {
       "repo": "xuper-plugin/kino-plugin-kino-resolver",
@@ -141,6 +146,6 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "010df1343dc666d6d97f2f63b6c81e2a9599392935e4c63c82ab2b4d3a2e79df62419261be43b6a10e7921084a13ba6335d5773515640ea9b0c27f72140d9203"
+    "value": "76d47cd35069a9feea220cd5c2bb4da9c7cf8125a18832ac2ddc83b4dd41b854d672f120813c39ebc9b4cba0bd644db6bce6ffc8c23b1bc09818859d6d25c80e"
   }
 }

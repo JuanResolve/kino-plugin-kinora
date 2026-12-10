@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.36";
+const VERSION = "4.7.37";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -1212,6 +1212,126 @@ function mergeSubs(first, second) {
   return out;
 }
 
+// ---- Reporte de copias ----
+// Una copia se identifica con un hash de su enlace de origen (sin query), así
+// todos los dispositivos hablan de la misma copia. Los reportes y el código
+// secreto los comprueba el Worker: aquí no hay ninguna lista ni contraseña.
+const JR_PANEL = "jr.copies";
+const JR_DEVICE = "jr.dev";
+const JR_CODE = "jr.code";
+const COPY_REASONS = [
+  { value: "ads", label: "Anuncios" },
+  { value: "wrong", label: "Copia incorrecta" },
+  { value: "subs", label: "Subtítulos molestos" },
+  { value: "audio", label: "Audio en otro idioma" },
+  { value: "broken", label: "No carga o se corta" },
+  { value: "other", label: "Otra" }
+];
+
+function fnv(text, seed) {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function hex8(n) {
+  let s = (n >>> 0).toString(16);
+  while (s.length < 8) s = "0" + s;
+  return s;
+}
+
+function copyId(url) {
+  const raw = String(url || "");
+  const q = raw.indexOf("?");
+  const clean = q < 0 ? raw : raw.slice(0, q);
+  return hex8(fnv(clean, 2166136261)) + hex8(fnv(clean, 2654435761));
+}
+
+// Identificador del dispositivo: estable por instalación, sin datos personales.
+function jrDevice() {
+  let raw = "";
+  try { raw = String(kino.storage.get(JR_DEVICE) || ""); } catch (e) { raw = ""; }
+  if (!raw) {
+    for (let i = 0; i < 20; i += 1) raw += Math.floor(Math.random() * 16).toString(16);
+    try { kino.storage.set(JR_DEVICE, raw); } catch (e) { /* sin espacio */ }
+  }
+  return hex8(fnv(raw, 2166136261)) + hex8(fnv(raw, 2246822507));
+}
+
+function jrCode() {
+  try {
+    const value = kino.storage.get(JR_CODE);
+    return typeof value === "string" ? value : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function copiesGet(ids, code) {
+  const worker = proxyBase();
+  const token = credential();
+  if (!worker || !token) return null;
+  let url = worker + "/copies?t=" + encodeURIComponent(token);
+  if (ids && ids.length) url += "&c=" + ids.join(",");
+  if (code) url += "&code=" + encodeURIComponent(code);
+  try {
+    const r = await kino.fetch(url, { timeoutMs: 2500, maxBytes: 8000 });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) {
+    note("copies get error " + (e && e.code ? e.code : "unknown"));
+    return null;
+  }
+}
+
+async function copiesReport(copy, reason) {
+  const worker = proxyBase();
+  const token = credential();
+  if (!worker || !token || !/^[0-9a-f]{8,32}$/.test(copy)) return null;
+  const body = { copy: copy, reason: reason, device: jrDevice() };
+  const code = jrCode();
+  if (code) body.code = code;
+  try {
+    const r = await kino.fetch(worker + "/copies/report?t=" + encodeURIComponent(token), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: { json: body },
+      timeoutMs: 6000,
+      maxBytes: 4000
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) {
+    note("copies report error " + (e && e.code ? e.code : "unknown"));
+    return null;
+  }
+}
+
+function jrPanelSave(ref, copies) {
+  if (!ref || !copies || !copies.length) return;
+  const slim = copies.slice(0, 12).map(function (c) { return { id: c.id, label: String(c.label || "") }; });
+  try { kino.storage.set(JR_PANEL, JSON.stringify({ ref: ref, at: Date.now(), copies: slim })); } catch (e) { /* sin espacio */ }
+}
+
+function jrPanelLoad(ref) {
+  try {
+    const doc = JSON.parse(kino.storage.get(JR_PANEL) || "null");
+    if (!doc || doc.ref !== ref || !Array.isArray(doc.copies)) return null;
+    return doc.copies;
+  } catch (e) {
+    return null;
+  }
+}
+
+function baseRef(ref) {
+  const raw = String(ref || "");
+  const bar = raw.indexOf("|");
+  return bar < 0 ? raw : raw.slice(0, bar);
+}
+
 // Copia del título en el catálogo; null si no hay o no responde.
 async function jrStream(media, id, season, episode, lang, leftMs) {
   note("jrStream start media=" + media + " id=" + id + " season=" + season + " episode=" + episode + " lang=" + lang);
@@ -1270,7 +1390,7 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       if (String(entry[1] || "") === "L") latino.push(pick);
       else rest.push(pick);
     }
-    const picks = latino.length ? latino : rest;
+    let picks = latino.length ? latino : rest;
     note("jrStream picks=" + picks.length + " latino=" + latino.length);
     if (!picks.length) {
       note("jrStream no picks");
@@ -1278,10 +1398,25 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
     }
     // Los más rápidos primero: el catálogo trae los kbps medidos de cada copia.
     picks.sort(function (a, b) { return b.kbps - a.kbps || a.at - b.at; });
+    // Las copias marcadas por reportes se usan solo si no queda otra.
+    const flagIds = picks.map(function (p) { return copyId(p.url); });
+    const flags = picks.length > 1 ? await copiesGet(flagIds, jrCode()).catch(function () { return null; }) : null;
+    if (flags && flags.copies) {
+      const clean = [];
+      const flagged = [];
+      for (let i = 0; i < picks.length; i += 1) {
+        const info = flags.copies[flagIds[i]];
+        if (info && info.flagged) flagged.push(picks[i]);
+        else clean.push(picks[i]);
+      }
+      if (flagged.length) note("jrStream copias marcadas=" + flagged.length);
+      if (clean.length) picks = clean.concat(flagged);
+    }
 
     const limit = Math.min(8, picks.length);
     let served = 0;
     const alternatives = [];
+    const servedCopies = [];
     let main = null;
     for (let i = 0; i < limit; i += 1) {
       if (leftMs() < 2500) {
@@ -1320,6 +1455,7 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       served += 1;
       // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
       const entry = { url: url, mime: mime, quality: probe.quality || "", headers: HLS_HEADERS, label: "JuanResolve " + served };
+      servedCopies.push({ id: copyId(picks[i].url), label: entry.label });
       // Subtítulos del servidor: los del resolutor y los que declare su HLS.
       const own = mergeSubs(providerSubs(out && out.subtitles), Array.isArray(probe.subs) ? probe.subs : []);
       if (own.length) {
@@ -1340,6 +1476,7 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
     }
     if (main) {
       if (alternatives.length) main.alternatives = alternatives;
+      main.copies = servedCopies;
       note("stream via jr alternatives=" + alternatives.length);
       return main;
     }
@@ -1698,6 +1835,7 @@ async function resolveStream(ref, options) {
       try { subs = await subsTask; } catch (e) { subs = []; }
       const merged = mergeSubs(Array.isArray(viaJr.subtitles) ? viaJr.subtitles : [], Array.isArray(subs) ? subs : []);
       if (merged.length) jrStreamOut.subtitles = merged;
+      jrPanelSave(base, viaJr.copies || [{ id: copyId(viaJr.url), label: jrStreamOut.label }]);
       streamCache.set(base, { at: Date.now(), stream: jrStreamOut });
       note("stream mode=jr lang=" + jrInfo.name + " subs=" + merged.length + " total_ms=" + (Date.now() - started));
       return jrStreamOut;
@@ -2727,4 +2865,104 @@ export async function screenEvent(ev) {
   }
 
   return { state: {} };
+}
+
+// ---- Panel del reproductor: Reporte de copias ----
+// Muestra la copia que suena, cuántas alternativas hay y deja reportarla. El
+// umbral y el código secreto viven en el Worker.
+let panelContext = null;
+
+function panelCopy(context, list) {
+  if (!list || !list.length) return null;
+  const label = String((context && context.playing && context.playing.label) || "");
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i] && list[i].label === label) return list[i];
+  }
+  return list[0];
+}
+
+function panelCopyText(copy) {
+  if (!copy) return "No hay datos de la copia actual.";
+  const id = String(copy.id || "").toUpperCase();
+  return "ID " + id + (copy.label ? " · " + copy.label : "");
+}
+
+function panelReportsText(state, alt) {
+  if (!state) return alt > 0 ? "Alternativas: " + alt : "Única copia disponible";
+  const n = Number(state.n) || 0;
+  if (state.flagged) return "Copia marcada · " + n + " reporte(s)";
+  return "Reportes: " + n + " de 3";
+}
+
+export async function panel(context) {
+  panelContext = context || null;
+  const ref = baseRef(context && context.ref);
+  const list = jrPanelLoad(ref);
+  const copy = panelCopy(context, list);
+  const alt = list && list.length > 1 ? list.length - 1 : 0;
+  const code = jrCode();
+  let res = null;
+  try { res = await copiesGet(copy ? [copy.id] : [], code); } catch (e) { res = null; }
+  const state = copy && res && res.copies ? res.copies[copy.id] : null;
+  const staff = !!(res && res.staff === true);
+  const codeText = !code ? "Sin código" : (staff ? "Código activo" : "Código no válido");
+  const reasons = COPY_REASONS.map(function (r) { return { value: r.value, label: r.label }; });
+  return {
+    title: "Reporte de copias",
+    accent: "#4EA8DE",
+    elements: [
+      { type: "section", title: "Copia actual", text: "La copia que se reproduce ahora mismo." },
+      { type: "status", key: "copy_status", text: panelCopyText(copy) },
+      { type: "status", key: "alt_status", text: alt > 0 ? alt + " copia(s) alternativa(s) disponibles" : "Es la única copia disponible" },
+      { type: "status", key: "report_status", text: panelReportsText(state, alt) },
+      { type: "select", key: "reason", label: "Motivo del reporte", options: reasons, hint: "Con 3 reportes la copia se usa solo si no hay otra." },
+      { type: "button", key: "report", label: "Reportar copia", confirm: "¿Reportar la copia que se reproduce?" },
+      { type: "section", title: "Ajustes", text: "Acerca de y versión" },
+      { type: "text", text: "Kinora es gratis. Los servidores los mantiene JuandreXter. Versión " + VERSION + "." },
+      { type: "text-input", key: "code", label: "Código secreto", hint: "Un código que active funciones irrelevantes para usuarios normales.", placeholder: "Código" },
+      { type: "button", key: "save_code", label: "Guardar código" },
+      { type: "status", key: "code_status", text: codeText }
+    ]
+  };
+}
+
+export async function panelAction(event, ctx) {
+  const key = String((event && event.key) || "");
+  const values = (event && event.values) || {};
+  const context = ctx || panelContext || {};
+  const ref = baseRef(context.ref);
+  const list = jrPanelLoad(ref);
+  const copy = panelCopy(context, list);
+
+  if (key === "report") {
+    if (!copy) return { message: "No se pudo leer la copia actual." };
+    const reason = String(values.reason || "");
+    let known = false;
+    for (let i = 0; i < COPY_REASONS.length; i += 1) {
+      if (COPY_REASONS[i].value === reason) known = true;
+    }
+    if (!known) return { message: "Elige un motivo del reporte." };
+    const res = await copiesReport(copy.id, reason);
+    if (!res || res.ok !== true) return { message: "No se pudo enviar el reporte. Revisa la conexión." };
+    const flagAt = Number(res.flagAt) || 3;
+    const count = Number(res.count) || 0;
+    const text = res.flagged ? "Copia marcada · " + count + " reporte(s)" : "Reportes: " + count + " de " + flagAt;
+    return {
+      message: res.instant ? "Copia marcada al instante." : (res.flagged ? "Copia marcada." : "Reporte enviado."),
+      patch: { report_status: { type: "status", text: text } }
+    };
+  }
+
+  if (key === "save_code") {
+    const code = String(values.code || "").trim();
+    if (!code) return { message: "Escribe un código." };
+    const res = await copiesGet([], code);
+    if (res && res.staff === true) {
+      try { kino.storage.set(JR_CODE, code); } catch (e) { /* sin espacio */ }
+      return { message: "Código activo.", patch: { code_status: { type: "status", text: "Código activo" } } };
+    }
+    return { message: "Código no válido.", patch: { code_status: { type: "status", text: "Código no válido" } } };
+  }
+
+  return null;
 }

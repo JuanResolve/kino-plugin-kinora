@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.33";
+const VERSION = "4.7.34";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -119,6 +119,16 @@ function released(x) {
   const s = String(raw).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return true;
   return s <= todayUtc();
+}
+
+// kinora.com.co puede responder sin datos: el nombre del sitio como título y
+// el logo como póster en cada entrada. Una entrada así no sirve para Inicio,
+// búsqueda ni listados, y además no tiene copia en JuanResolve.
+const STUB_TITLE = "kinora.com.co";
+function hasMeta(x) {
+  const title = String((x && x.title) || "").trim();
+  if (!title) return false;
+  return title.toLowerCase() !== STUB_TITLE;
 }
 
 async function api(path, params) {
@@ -367,9 +377,12 @@ export async function search(query) {
   note("search raw results=" + results.length);
   const items = [];
   for (let i = 0; i < results.length; i += 1) {
-    const keep = released(results[i]) && jrHasTitle(results[i].id);
+    const keep = hasMeta(results[i]) && released(results[i]) && jrHasTitle(results[i].id);
     if (keep) items.push(toItem(results[i]));
   }
+  // Sin títulos reales, la búsqueda de Kinora no aporta nada: mejor vacío que
+  // una lista de "kinora.com.co".
+  if (!items.length && results.length) note("search sin metadatos en el servidor");
   note("search filtered items=" + items.length);
   return { items: items, next: data.next_cursor || undefined };
 }
@@ -438,7 +451,7 @@ export async function home() {
       const list = row.items || [];
       for (let j = 0; j < list.length && items.length < 60; j += 1) {
         const entry = list[j];
-        if (released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, undefined, false, entry.audioLang));
+        if (hasMeta(entry) && released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, undefined, false, entry.audioLang));
       }
       if (!items.length) continue;
       rows.push({
@@ -457,7 +470,7 @@ export async function home() {
   if (hero.length) {
     const items = [];
     for (let i = 0; i < hero.length && items.length < 20; i += 1) {
-      if (released(hero[i]) && jrHasTitle(hero[i].id)) items.push(toItem(hero[i]));
+      if (hasMeta(hero[i]) && released(hero[i]) && jrHasTitle(hero[i].id)) items.push(toItem(hero[i]));
     }
     if (items.length) rows.push({ id: "destacados", title: "Destacados", items: items, genre: "peliculas" });
   }
@@ -469,7 +482,7 @@ export async function home() {
     const items = [];
     const list = row.items || [];
     for (let j = 0; j < list.length && items.length < 60; j += 1) {
-      if (released(list[j]) && jrHasTitle(list[j].id)) items.push(toItem(list[j], media));
+      if (hasMeta(list[j]) && released(list[j]) && jrHasTitle(list[j].id)) items.push(toItem(list[j], media));
     }
     if (!items.length) continue;
     rows.push({
@@ -495,7 +508,7 @@ export async function browse(ref, cursor) {
       const list = row.items || [];
       for (let j = 0; j < list.length; j += 1) {
         const entry = list[j];
-        if (released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, media, false, entry.audioLang));
+        if (hasMeta(entry) && released(entry) && jrHasTitle(entry.id)) items.push(toItem(entry, media, false, entry.audioLang));
       }
       if (items.length) return { items: items };
     }
@@ -506,7 +519,7 @@ export async function browse(ref, cursor) {
   const list = data.items || [];
   const items = [];
   for (let i = 0; i < list.length; i += 1) {
-    if (released(list[i]) && jrHasTitle(list[i].id)) items.push(toItem(list[i], media));
+    if (hasMeta(list[i]) && released(list[i]) && jrHasTitle(list[i].id)) items.push(toItem(list[i], media));
   }
   return { items: items, next: data.next_cursor || undefined };
 }

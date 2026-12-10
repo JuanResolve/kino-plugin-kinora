@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.34";
+const VERSION = "4.7.35";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -410,10 +410,20 @@ function jrHomeRows() {
   const meta = jrMeta();
   const version = String(meta && meta.version || "");
   if (jrHomeMem && jrHomeVersion === version) return jrHomeMem;
+  const TOP = 20;
   const seen = {};
   const series = [];
   const movies = [];
-  const parts = Math.min(Number(meta.parts) || 0, 8);
+  // El catálogo viene ordenado por id de TMDB, no por fecha: si se toman los
+  // primeros, salen los títulos más viejos. Se recorren todas las partes y se
+  // queda con los estrenos más recientes.
+  const yearOf = function (item) { return Number(String(item.year || "").slice(0, 4)) || 0; };
+  const newer = function (a, b) { return yearOf(b) - yearOf(a) || Number(b.id) - Number(a.id); };
+  const keep = function (list, item) {
+    list.push(item);
+    if (list.length > TOP * 3) { list.sort(newer); list.length = TOP; }
+  };
+  const parts = Number(meta.parts) || 0;
   for (let n = 0; n < parts; n += 1) {
     const doc = jrDoc(n);
     const rows = doc && doc.meta ? doc.meta : {};
@@ -421,21 +431,23 @@ function jrHomeRows() {
       if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
       const row = rows[key];
       if (!Array.isArray(row) || !row[0]) continue;
+      if (seen[key]) continue;
+      seen[key] = true;
       const item = jrItem(key, row);
-      if (seen[item.id]) continue;
-      seen[item.id] = true;
-      if (item.kind === "series") { if (series.length < 20) series.push(item); }
-      else if (movies.length < 20) movies.push(item);
-      if (series.length >= 20 && movies.length >= 20) break;
+      keep(item.kind === "series" ? series : movies, item);
     }
-    if (series.length >= 20 && movies.length >= 20) break;
   }
+  series.sort(newer);
+  movies.sort(newer);
+  if (series.length > TOP) series.length = TOP;
+  if (movies.length > TOP) movies.length = TOP;
   const out = [];
   if (series.length) out.push({ id: "jr_series", title: "Series", items: series, genre: "series" });
   if (movies.length) out.push({ id: "jr_movies", title: "Películas", items: movies, genre: "peliculas" });
   jrHomeMem = out;
   jrHomeVersion = version;
-  note("jrHomeRows series=" + series.length + " movies=" + movies.length);
+  note("jrHomeRows series=" + series.length + " movies=" + movies.length +
+    " newest=" + (series[0] ? series[0].year : "-") + "/" + (movies[0] ? movies[0].year : "-"));
   return out;
 }
 

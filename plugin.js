@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.8.3";
+const VERSION = "4.8.4";
 const PLUS_VERSION = "1.0.0";
 const ULTRA_VERSION = "0.0.0";
 const KINORA_REPO = "JuanResolve/kino-plugin-kinora";
@@ -2777,7 +2777,7 @@ async function fetchJson(url) {
 }
 async function checkUpdates(force) {
   const now = Date.now();
-  if (!force && now - _updCache.at < 120000) return _updCache;
+  if (!force && _updCache.at > 0 && now - _updCache.at < 120000) return _updCache;
   const items = [];
   // Kinora (rama test).
   try {
@@ -2793,33 +2793,53 @@ async function checkUpdates(force) {
       items.push({ name: "JuanResolve Plus", url: "https://raw.githubusercontent.com/" + PLUS_REPO + "/main/kino-plugin.json" });
     }
   } catch (e) { /* ignorar */ }
-  // JuanResolve Ultra: última release ultra-vX.Y.Z.
+  // JuanResolve Ultra: compara la versión publicada en el manifiesto de Kinora
+  // (enlace directo del APK) con la que el dispositivo tiene instalada.
   try {
-    const releases = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases");
-    if (Array.isArray(releases)) {
-      let latest = null;
-      for (let i = 0; i < releases.length; i += 1) {
-        const tag = String((releases[i] && releases[i].tag_name) || "");
-        const mm = tag.match(/^ultra-v(.+)$/);
-        if (mm && (!latest || cmpVer(mm[1], latest.ver))) latest = { ver: mm[1], tag: tag };
-      }
-      if (latest) {
-        _latestUltraVer = latest.ver;
+    const manifest = await fetchJson("https://raw.githubusercontent.com/" + KINORA_REPO + "/" + KINORA_BRANCH + "/kino-plugin.json");
+    const apkUrl = manifest && manifest.externalResolver && manifest.externalResolver.apk ? manifest.externalResolver.apk.url : "";
+    if (apkUrl) {
+      const mm = String(apkUrl).match(/ultra-v([^/]+)\//);
+      const ver = mm ? mm[1] : "";
+      if (ver) {
+        _latestUltraVer = ver;
         const stored = (function () { try { return String(kino.storage.get("jr.ultra.version") || ""); } catch (e) { return ""; } })();
-        if (cmpVer(latest.ver, stored || "0.0.0")) {
-          const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
-          let assetUrl = null;
-          if (rel && Array.isArray(rel.assets)) {
-            for (let i = 0; i < rel.assets.length; i += 1) {
-              const n = String((rel.assets[i] && rel.assets[i].name) || "");
-              if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
-            }
-          }
-          if (assetUrl) { _latestUltraUrl = assetUrl; items.push({ name: "JuanResolve Ultra", url: assetUrl }); }
+        if (cmpVer(ver, stored || "0.0.0")) {
+          _latestUltraUrl = String(apkUrl);
+          items.push({ name: "JuanResolve Ultra", url: _latestUltraUrl });
         }
       }
     }
   } catch (e) { /* ignorar */ }
+  // Respaldo: GitHub API.
+  if (!_latestUltraUrl) {
+    try {
+      const releases = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases");
+      if (Array.isArray(releases)) {
+        let latest = null;
+        for (let i = 0; i < releases.length; i += 1) {
+          const tag = String((releases[i] && releases[i].tag_name) || "");
+          const mm = tag.match(/^ultra-v(.+)$/);
+          if (mm && (!latest || cmpVer(mm[1], latest.ver))) latest = { ver: mm[1], tag: tag };
+        }
+        if (latest) {
+          _latestUltraVer = latest.ver;
+          const stored = (function () { try { return String(kino.storage.get("jr.ultra.version") || ""); } catch (e) { return ""; } })();
+          if (cmpVer(latest.ver, stored || "0.0.0")) {
+            const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
+            let assetUrl = null;
+            if (rel && Array.isArray(rel.assets)) {
+              for (let i = 0; i < rel.assets.length; i += 1) {
+                const n = String((rel.assets[i] && rel.assets[i].name) || "");
+                if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
+              }
+            }
+            if (assetUrl) { _latestUltraUrl = assetUrl; items.push({ name: "JuanResolve Ultra", url: assetUrl }); }
+          }
+        }
+      }
+    } catch (e) { /* ignorar */ }
+  }
   _updCache = { at: now, required: items.length > 0, items: items };
   return _updCache;
 }
@@ -2847,10 +2867,10 @@ function updateScreen(items) {
 
 export async function screen(ctx) {
   const s = (ctx && ctx.state) || {};
-  if (s.jrPhase) return activationScreen(s);
-  // Comprobación obligatoria de actualizaciones en cada apertura.
+  // Comprobación obligatoria de actualizaciones en cada apertura (antes que todo).
   const upd = await checkUpdates(!!(s && s.updForce));
   if (upd.required) return updateScreen(upd.items);
+  if (s.jrPhase) return activationScreen(s);
 
   // Con acceso, el home de Kinora se abre aunque el catálogo completo siga
   // descargándose; sin acceso, la bóveda decide si hay que activar.

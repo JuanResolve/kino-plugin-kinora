@@ -1866,11 +1866,22 @@ async function resolveStream(ref, options) {
   if (!plain) {
     const plus = await plusTry(base, forcedLang);
     if (plus && plus.external) {
+      // Respaldo Standard: se resuelve en paralelo para que Kino pueda caer
+      // a él si Ultra falla (PLAN-ULTRA §2.5).
+      let stdAlt = null;
+      try {
+        const isTv = parts[0] === "tv";
+        const viaJr = await jrStream(isTv ? "tv" : "movie", parts[1], parts[2], parts[3], forcedLang, left);
+        if (viaJr && viaJr.url) {
+          stdAlt = { label: "Standard", url: viaJr.url, mime: viaJr.mime || HLS, headers: HLS_HEADERS };
+        }
+      } catch (e) { /* se ignora: el hand-off sigue sin respaldo */ }
       const plusOut = {
         url: "", external: { protocol: plus.protocol, ref: plus.ref },
         expiresInSeconds: 7200, label: "Ultra"
       };
-      note("stream mode=plus-ultra total_ms=" + (Date.now() - started));
+      if (stdAlt) plusOut.alternatives = [stdAlt];
+      note("stream mode=plus-ultra total_ms=" + (Date.now() - started) + " stdFallback=" + (stdAlt ? "yes" : "no"));
       return plusOut;
     }
     if (plus && plus.url) {

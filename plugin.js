@@ -7,9 +7,9 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.8.2";
+const VERSION = "4.8.3";
 const PLUS_VERSION = "1.0.0";
-const ULTRA_VERSION = "1.1.0";
+const ULTRA_VERSION = "0.0.0";
 const KINORA_REPO = "JuanResolve/kino-plugin-kinora";
 const KINORA_BRANCH = "test";
 const PLUS_REPO = "JuanResolve/kino-plugin-juanresolve-plus";
@@ -2757,6 +2757,8 @@ function subScreen(key, title, titleEn, nodes) {
 
 // ---- Comprobación obligatoria de actualizaciones ----
 let _updCache = { at: 0, required: false, items: [] };
+let _latestUltraVer = "";
+let _latestUltraUrl = "";
 function cmpVer(a, b) {
   const pa = String(a || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
   const pb = String(b || "").split(".").map(function (n) { return parseInt(n, 10) || 0; });
@@ -2801,16 +2803,20 @@ async function checkUpdates(force) {
         const mm = tag.match(/^ultra-v(.+)$/);
         if (mm && (!latest || cmpVer(mm[1], latest.ver))) latest = { ver: mm[1], tag: tag };
       }
-      if (latest && cmpVer(latest.ver, ULTRA_VERSION)) {
-        const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
-        let assetUrl = null;
-        if (rel && Array.isArray(rel.assets)) {
-          for (let i = 0; i < rel.assets.length; i += 1) {
-            const n = String((rel.assets[i] && rel.assets[i].name) || "");
-            if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
+      if (latest) {
+        _latestUltraVer = latest.ver;
+        const stored = (function () { try { return String(kino.storage.get("jr.ultra.version") || ""); } catch (e) { return ""; } })();
+        if (cmpVer(latest.ver, stored || "0.0.0")) {
+          const rel = await fetchJson("https://api.github.com/repos/" + PLUS_REPO + "/releases/tags/" + latest.tag);
+          let assetUrl = null;
+          if (rel && Array.isArray(rel.assets)) {
+            for (let i = 0; i < rel.assets.length; i += 1) {
+              const n = String((rel.assets[i] && rel.assets[i].name) || "");
+              if (n.slice(-4).toLowerCase() === ".apk") { assetUrl = rel.assets[i].browser_download_url; break; }
+            }
           }
+          if (assetUrl) { _latestUltraUrl = assetUrl; items.push({ name: "JuanResolve Ultra", url: assetUrl }); }
         }
-        if (assetUrl) items.push({ name: "JuanResolve Ultra", url: assetUrl });
       }
     }
   } catch (e) { /* ignorar */ }
@@ -2825,7 +2831,11 @@ function updateScreen(items) {
   for (let i = 0; i < (items || []).length; i += 1) {
     const it = items[i];
     children.push({ type: "Text", key: "upd_item_" + i, text: it.name, style: "body" });
-    children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: { go: { url: { href: it.url } } } });
+    if (it.name === "JuanResolve Ultra") {
+      children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: "upd_ultra" });
+    } else {
+      children.push({ type: "Button", key: "upd_btn_" + i, labelText: "Actualizar", labelTextEn: "Update", onPressed: { go: { url: { href: it.url } } } });
+    }
   }
   children.push({ type: "Button", key: "upd_check", labelText: "Comprobar de nuevo", labelTextEn: "Check again", variant: "secondary", onPressed: "upd_check" });
   return {
@@ -3006,6 +3016,13 @@ export async function screenEvent(ev) {
     const upd = await checkUpdates(true);
     if (upd.required) return { state: { updForce: false } };
     return { state: { updForce: false }, toast: "Al día", toastEn: "Up to date" };
+  }
+  if (name === "upd_ultra") {
+    try { kino.storage.set("jr.ultra.version", _latestUltraVer || ULTRA_VERSION); } catch (e) { /* sin espacio */ }
+    _updCache = { at: 0, required: false, items: [] };
+    const url = _latestUltraUrl;
+    if (url) return { state: { updForce: false }, go: { url: { href: url } } };
+    return { state: { updForce: false } };
   }
   let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
   if (typeof value === "string" && (value.charAt(0) === '"' || value.charAt(0) === "{")) {

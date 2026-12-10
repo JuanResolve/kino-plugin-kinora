@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.7.35";
+const VERSION = "4.7.36";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -25,6 +25,7 @@ const JR_INDEX = "jr.index";
 const JR_PART = "jr.part.";
 const JR_PACK = "gz1";
 const JR_SEARCH = "jr.search";
+const JR_TOP = "jr.top";
 const JR_VAULT_CACHE = "jr.vault.token";
 const JR_VAULT_AT = "jr.vault.at";
 const JR_VAULT_ERR = "jr.vault.err";
@@ -405,42 +406,84 @@ export async function details(ref) {
 // que no están en la lista corta de Kinora (por ejemplo, series nuevas).
 let jrHomeMem = null;
 let jrHomeVersion = "";
+
+// Lista corta guardada al indexar el catálogo: [id, año, "s"|"m", título, póster].
+// Leerla cuesta nada; recorrer las 43 partes tarda 17 s y deja Inicio vacío.
+function jrTopRows() {
+  const meta = jrMeta();
+  const version = String(meta && meta.version || "");
+  let saved = null;
+  try { saved = JSON.parse(kino.storage.get(JR_TOP) || "null"); } catch (e) { saved = null; }
+  if (!saved || String(saved.version || "") !== version || !Array.isArray(saved.rows)) return null;
+  return saved.rows;
+}
+
+function jrTopEntry(row) {
+  if (!Array.isArray(row) || !row[0] || !row[3]) return null;
+  const id = String(row[0]);
+  const kind = row[2] === "s" ? "series" : "movie";
+  const item = {
+    id: id, ref: (kind === "series" ? "tv" : "movie") + ":" + id,
+    title: String(row[3]), kind: kind, ids: { tmdb: Number(id) }
+  };
+  if (row[1]) item.year = String(row[1]);
+  if (row[4]) item.poster = String(row[4]);
+  return item;
+}
+
 function jrHomeRows() {
   if (!jrReady()) return [];
   const meta = jrMeta();
   const version = String(meta && meta.version || "");
   if (jrHomeMem && jrHomeVersion === version) return jrHomeMem;
   const TOP = 20;
-  const seen = {};
   const series = [];
   const movies = [];
-  // El catálogo viene ordenado por id de TMDB, no por fecha: si se toman los
-  // primeros, salen los títulos más viejos. Se recorren todas las partes y se
-  // queda con los estrenos más recientes.
-  const yearOf = function (item) { return Number(String(item.year || "").slice(0, 4)) || 0; };
-  const newer = function (a, b) { return yearOf(b) - yearOf(a) || Number(b.id) - Number(a.id); };
-  const keep = function (list, item) {
-    list.push(item);
-    if (list.length > TOP * 3) { list.sort(newer); list.length = TOP; }
-  };
-  const parts = Number(meta.parts) || 0;
-  for (let n = 0; n < parts; n += 1) {
-    const doc = jrDoc(n);
-    const rows = doc && doc.meta ? doc.meta : {};
-    for (const key in rows) {
-      if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
-      const row = rows[key];
-      if (!Array.isArray(row) || !row[0]) continue;
-      if (seen[key]) continue;
-      seen[key] = true;
-      const item = jrItem(key, row);
-      keep(item.kind === "series" ? series : movies, item);
+  function split(rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const item = jrTopEntry(rows[i]);
+      if (!item) continue;
+      if (item.kind === "series") { if (series.length < TOP) series.push(item); }
+      else if (movies.length < TOP) movies.push(item);
+      if (series.length >= TOP && movies.length >= TOP) return;
     }
   }
-  series.sort(newer);
-  movies.sort(newer);
-  if (series.length > TOP) series.length = TOP;
-  if (movies.length > TOP) movies.length = TOP;
+  const saved = jrTopRows();
+  if (saved) {
+    split(saved);
+  } else {
+    // Catálogo indexado por una versión anterior: no hay lista corta. Se
+    // recorren las partes de la más nueva a la más vieja con un tope de 3 s,
+    // se descartan los estrenos futuros y se guarda el resultado si se alcanzó
+    // a mirar todo.
+    const started = Date.now();
+    const maxYear = new Date().getUTCFullYear();
+    const seen = {};
+    const all = [];
+    const parts = Number(meta.parts) || 0;
+    let full = true;
+    for (let n = parts - 1; n >= 0; n -= 1) {
+      if (Date.now() - started > 3000) { full = false; break; }
+      const doc = jrDoc(n);
+      const rows = doc && doc.meta ? doc.meta : {};
+      for (const key in rows) {
+        if (!Object.prototype.hasOwnProperty.call(rows, key)) continue;
+        const row = rows[key];
+        if (!Array.isArray(row) || !row[0]) continue;
+        if (seen[key]) continue;
+        seen[key] = true;
+        const year = Number(String(row[1] || "").slice(0, 4)) || 0;
+        if (year > maxYear) continue;
+        all.push([key, year, row[2] === "s" ? "s" : "m", String(row[0]), String(row[3] || "")]);
+      }
+    }
+    all.sort(function (a, b) { return b[1] - a[1] || Number(b[0]) - Number(a[0]); });
+    split(all.slice(0, 400));
+    if (full) {
+      try { kino.storage.set(JR_TOP, JSON.stringify({ version: version, rows: all.slice(0, 200) })); } catch (e) { /* sin espacio */ }
+    }
+    note("jrHomeRows scan full=" + full + " ms=" + (Date.now() - started));
+  }
   const out = [];
   if (series.length) out.push({ id: "jr_series", title: "Series", items: series, genre: "series" });
   if (movies.length) out.push({ id: "jr_movies", title: "Películas", items: movies, genre: "peliculas" });
@@ -525,15 +568,44 @@ export async function browse(ref, cursor) {
       if (items.length) return { items: items };
     }
   }
-  const data = await api("/api/browse", {
-    media: media, category: category, batch: 1, cursor: cursor
-  });
-  const list = data.items || [];
+  let data = null;
+  try {
+    data = await api("/api/browse", {
+      media: media, category: category, batch: 1, cursor: cursor
+    });
+  } catch (e) {
+    note("browse api error " + (e && e.message ? e.message : ""));
+  }
+  const list = (data && data.items) || [];
   const items = [];
   for (let i = 0; i < list.length; i += 1) {
     if (hasMeta(list[i]) && released(list[i]) && jrHasTitle(list[i].id)) items.push(toItem(list[i], media));
   }
-  return { items: items, next: data.next_cursor || undefined };
+  if (!items.length && !cursor) {
+    // Kinora no responde: el listado sale del catálogo de JuanResolve.
+    let all = [];
+    const saved = jrTopRows();
+    if (saved) {
+      for (let i = 0; i < saved.length; i += 1) {
+        const it = jrTopEntry(saved[i]);
+        if (it) all.push(it);
+      }
+    } else {
+      const rows = jrHomeRows();
+      for (let i = 0; i < rows.length; i += 1) all = all.concat(rows[i].items || []);
+    }
+    const want = media === "tv" ? "series" : "movie";
+    const only = [];
+    for (let i = 0; i < all.length && only.length < 60; i += 1) {
+      if (all[i].kind === want) only.push(all[i]);
+    }
+    const out = only.length ? only : all.slice(0, 60);
+    if (out.length) {
+      note("browse fallback jr items=" + out.length);
+      return { items: out };
+    }
+  }
+  return { items: items, next: data && data.next_cursor || undefined };
 }
 
 // Los episodios salen del catálogo completo de JuanResolve: solo los que tienen copia.
@@ -911,6 +983,7 @@ async function jrStart(token, options) {
     }
     try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
     try { kino.storage.remove(JR_SEARCH); } catch (e) { /* nada */ }
+    try { kino.storage.remove(JR_TOP); } catch (e) { /* nada */ }
     jrIndexMem = null;
     jrSaveMeta({
       version: version,
@@ -1935,11 +2008,16 @@ function finishJr() {
   if (cursor === 0) {
     try { kino.storage.remove(JR_INDEX); } catch (e) { /* nada */ }
     try { kino.storage.remove(JR_SEARCH); } catch (e) { /* nada */ }
+    try { kino.storage.remove(JR_TOP); } catch (e) { /* nada */ }
     jrIndexMem = null;
   }
   try {
     let index = {};
     try { index = JSON.parse(kino.storage.get(JR_INDEX) || "{}"); } catch (e) { index = {}; }
+    let top = [];
+    try { top = JSON.parse(kino.storage.get(JR_TOP) || "[]"); } catch (e) { top = []; }
+    if (!Array.isArray(top)) top = [];
+    const maxYear = new Date().getUTCFullYear();
     let searchLines = [];
     try {
       const raw = kino.storage.get(JR_SEARCH);
@@ -1958,9 +2036,14 @@ function finishJr() {
         const row = rows[key];
         if (!Array.isArray(row) || !row[0]) continue;
         searchLines.push(key + "\t" + (row[2] === "s" ? "s" : "m") + "\t" + foldText(row[0]));
+        const year = Number(String(row[1] || "").slice(0, 4)) || 0;
+        if (year <= maxYear) top.push([key, year, row[2] === "s" ? "s" : "m", String(row[0]), String(row[3] || "")]);
       }
       note("finishJr part " + n + " titles=" + partCount);
     }
+    top.sort(function (a, b) { return b[1] - a[1] || Number(b[0]) - Number(a[0]); });
+    if (top.length > 200) top.length = 200;
+    try { kino.storage.set(JR_TOP, JSON.stringify({ version: meta.version, rows: top })); } catch (e) { /* sin espacio */ }
     kino.storage.set(JR_INDEX, JSON.stringify(index));
     jrIndexMem = index;
     try {

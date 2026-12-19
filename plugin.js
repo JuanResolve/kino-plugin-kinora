@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.9.1";
+const VERSION = "4.9.2";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -626,6 +626,25 @@ export async function browse(ref, cursor) {
   return { items: items, next: data && data.next_cursor || undefined };
 }
 
+// Episodios por respaldo (TMDB): se usa cuando el catálogo de JuanResolve no
+// tiene el título o todavía no está listo.
+async function ltEpisodes(id, row) {
+  try {
+    const info = row ? jrItem(id, row) : null;
+    const out = await LT.episodes(Number(id) || 0, {
+      k: "series", t: Number(id) || 0, ti: info ? info.title : "", ot: ""
+    });
+    if (out && out.series && !out.series.title) out.series.title = info ? info.title : "";
+    if (out && Array.isArray(out.episodes) && out.episodes.length) {
+      note("episodes alt id=" + id + " total=" + out.episodes.length);
+      return out;
+    }
+  } catch (e) {
+    note("episodes alt error " + (e && e.code ? e.code : "unknown"));
+  }
+  return { episodes: [] };
+}
+
 // Los episodios salen del catálogo completo de JuanResolve: solo los que tienen copia.
 export async function episodes(ref) {
   note("episodes ref=" + ref);
@@ -641,11 +660,11 @@ export async function episodes(ref) {
     return { episodes: [] };
   }
   const id = parts[1];
+  const row = jrMetaRow(id);
   if (!jrReady()) {
     note("episodes catalog not ready id=" + id);
-    return { episodes: [] };
+    return await ltEpisodes(id, row);
   }
-  const row = jrMetaRow(id);
   let list = null;
   try {
     const index = jrIndex();
@@ -657,7 +676,7 @@ export async function episodes(ref) {
   } catch (e) { list = null; }
   if (!Array.isArray(list) || !list.length) {
     note("episodes id not available id=" + id);
-    return { episodes: [] };
+    return await ltEpisodes(id, row);
   }
   const all = [];
   const seen = {};
@@ -1405,6 +1424,15 @@ function legacyRef(ref) {
   }
 }
 
+// Espera en milisegundos con el reloj del runtime (sin temporizadores propios).
+function waitMs(ms) {
+  return new Promise(function (resolve) {
+    try {
+      Promise.resolve(kino.sleep(ms)).then(function () { resolve(); }, function () { resolve(); });
+    } catch (e) { resolve(); }
+  });
+}
+
 function isTvDevice(ctx) {
   if (ctx && ctx.device === "tv") return true;
   try { return kino.device === "tv"; } catch (e) { return false; }
@@ -2128,6 +2156,16 @@ const LT = (function () {
       stream = await pickStreamFrom(all.slice(0, FIRST_WAVE), resolverOk);
     }
     if (!stream) {
+      // Navegador primero sobre los enlaces de embed: el capturador ve el m3u8
+      // que la página pide y no depende del resolutor.
+      for (let i = 0; i < dec.length && i < 2; i += 1) {
+        const leftMs = activeDeadline - (Date.now() - startedAt);
+        if (leftMs < 3000) break;
+        const viaPage = await viaBrowser(dec[i].url, PEDIA + "/", dec[i].label, leftMs);
+        if (viaPage) { viaPage._server = dec[i].srv && dec[i].srv.servername; stream = viaPage; break; }
+      }
+    }
+    if (!stream) {
       const restMs = activeDeadline - (Date.now() - startedAt);
       if (restMs >= 3000) stream = await viaBrowser(PEDIA + path, PEDIA + "/", "PelisPedia · " + langLabel, restMs);
     }
@@ -2170,13 +2208,34 @@ async function listEpisodes(t, o) {
   await null;
   return await episodes(pack({ k: "series", t: Number(t), ti: (o && o.ti) || "", ot: (o && o.ot) || "" }));
 }
+// Cadena alternativa para un enlace de embed concreto (copias de JuanResolve
+// cuando el resolutor no da enlace): extraccion directa y, si no, navegador.
+async function embedStream(url, referer, label, budgetMs) {
+  await null;
+  const startedAt = Date.now();
+  const limit = Math.max(3000, Math.min(16000, Number(budgetMs) || 6000));
+  const ref0 = referer || PEDIA + "/";
+  const name = label || "Servidor";
+  activeDeadline = limit;
+  activeExtension = 0;
+  let stream = await viaDirect(url, ref0, name);
+  if (!stream) {
+    const restMs = limit - (Date.now() - startedAt);
+    if (restMs >= 2500) stream = await viaBrowser(url, ref0, name, restMs);
+  }
+  if (!stream) return null;
+  delete stream._height; delete stream._muxed;
+  stream.expiresInSeconds = 7200;
+  return stream;
+}
 return {
   home: async function () { await null; return await home(); },
   browse: async function (ref, cursor) { await null; return await browse(ref, cursor); },
   search: async function (q) { await null; return await search({ q: q }); },
   episodes: listEpisodes,
   details: details,
-  resolveTitle: resolveTitle
+  resolveTitle: resolveTitle,
+  embedStream: embedStream
 };
 
 })();
@@ -2285,14 +2344,30 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
       // Un 403 puede ser un enlace vencido: se pide la copia otra vez al
       // resolutor (enlace nuevo) antes de pasar a la siguiente.
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (attempt > 0 && leftMs() < 2500) break;
+        const restMs = leftMs();
+        if (attempt > 0 && restMs < 2500) break;
+        const waitCap = Math.max(1500, Math.min(attempt ? 3000 : 5000, restMs - 1200));
         try {
-          note("jrStream resolver call i=" + i + (attempt ? " retry" : ""));
-          out = await kino.plugins.call("resolver", "resolve", { url: picks[i].url });
+          note("jrStream resolver call i=" + i + (attempt ? " retry" : "") + " waitMs=" + waitCap);
+          // Una llamada al resolutor no puede comerse el tiempo del respaldo.
+          const raced = await Promise.race([
+            kino.plugins.call("resolver", "resolve", { url: picks[i].url }).then(
+              function (v) { return { v: v }; },
+              function (e) { return { e: e }; }
+            ),
+            waitMs(waitCap).then(function () { return { timeout: true }; })
+          ]);
+          if (raced.timeout) {
+            note("jrStream resolver timeout i=" + i);
+            probe = null;
+            break;
+          }
+          if (raced.e) throw raced.e;
+          out = raced.v;
           url = out && typeof out === "object"
             ? (out.url || (out.streams && out.streams[0] && out.streams[0].url) || "")
             : "";
-          note("jrStream resolver url present=" + (url ? "yes" : "no") + " mime=" + (out && out.mime));
+          note("jrStream resolver url present=" + (url ? "yes" : "no") + " mime=" + (out && out.mime) + " error=" + (out && out.error));
           if (!url) break;
           mime = (out && out.mime === "mp4") || /\.mp4(\?|$)/i.test(url) ? MP4 : HLS;
           probe = await probeMaster(url, mime, 2000);
@@ -2306,6 +2381,35 @@ async function jrStream(media, id, season, episode, lang, leftMs) {
         note("master 403 retry i=" + i);
       }
       if (probe) note("jrStream probe ok=" + probe.ok + " quality=" + probe.quality);
+      // El resolutor no dio enlace: se prueba la cadena alternativa sobre el
+      // mismo enlace de la copia (extracción directa y navegador).
+      if ((!probe || !probe.ok) && leftMs() >= 3500) {
+        let embed = null;
+        try {
+          let refOrigin = "";
+          try { refOrigin = new URL(picks[i].url).origin + "/"; } catch (e2) { refOrigin = ""; }
+          embed = await LT.embedStream(picks[i].url, refOrigin, "JuanResolve " + (served + 1), Math.min(6500, leftMs() - 1200));
+        } catch (e2) { embed = null; }
+        if (embed && embed.url) {
+          served += 1;
+          const entry = {
+            url: embed.url, mime: embed.mime || HLS, quality: "",
+            headers: embed.headers || HLS_HEADERS, label: "JuanResolve " + served
+          };
+          servedCopies.push({ id: copyId(picks[i].url), label: entry.label });
+          const own = providerSubs(embed.subtitles);
+          if (own.length) entry.subtitles = own;
+          if (!main) { main = entry; note("jrStream main set (alternativo)"); }
+          else { alternatives.push(entry); note("jrStream alternative added total=" + alternatives.length); }
+          note("jrStream embed ok i=" + i);
+          if (main && leftMs() < 4500) {
+            note("jrStream alternatives skipped leftMs=" + leftMs());
+            break;
+          }
+          continue;
+        }
+        note("jrStream embed null i=" + i);
+      }
       if (!probe || !probe.ok) continue;
       served += 1;
       // Kino muestra la etiqueta en el menú "Servidor": nunca el nombre del host.
@@ -2653,7 +2757,7 @@ async function resolveStream(ref, options) {
   if (sm) forcedServer = decodeURIComponent(sm[1]);
   note("resolve base=" + base + " plain=" + plain + " forcedLang=" + forcedLang);
 
-  const BUDGET_MS = 14000;
+  const BUDGET_MS = 8000;
   const left = () => BUDGET_MS - (Date.now() - started);
   if (!(options && options.retry)) {
     const cached = streamCache.get(base);
@@ -2726,9 +2830,10 @@ async function resolveStream(ref, options) {
     note("resolve skip jr (plain)");
   }
   // Respaldo: si JuanResolve no da copia, se prueba la cadena alternativa.
+  // Se le deja casi todo el tiempo de `resolve` (20 s), con margen de respuesta.
   if (!plain) {
     try {
-      const leftMs = Math.max(4000, Math.min(16000, 16000 - (Date.now() - started)));
+      const leftMs = Math.max(3500, Math.min(18000, 18500 - (Date.now() - started)));
       let fbLang = forcedLang;
       if (!fbLang) {
         try { fbLang = String((typeof kino.config.get === "function" && kino.config.get("audioLang")) || "es-MX"); } catch (e) { fbLang = "es-MX"; }

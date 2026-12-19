@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.9.0";
+const VERSION = "4.9.1";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -132,7 +132,7 @@ function hasMeta(x) {
   return title.toLowerCase() !== STUB_TITLE;
 }
 
-async function api(path, params) {
+async function api(path, params, timeoutMs) {
   const u = new URL(BASE + path);
   const keys = params ? Object.keys(params) : [];
   for (let i = 0; i < keys.length; i += 1) {
@@ -145,7 +145,7 @@ async function api(path, params) {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"
   };
-  const limit = 12000;
+  const limit = timeoutMs || 12000;
   const r = await kino.fetch(u.toString(), { headers: headers, timeoutMs: limit });
   if (!r.ok) note("api " + path + " -> http " + r.status);
   if (r.status === 429) throw kino.error("rate_limited", "Kinora está recibiendo muchas peticiones");
@@ -536,7 +536,7 @@ export async function home() {
   }
   // Sin catálogo Kinora: el home sale del catálogo completo, no se queda vacío.
   if (extra.length) return extra;
-  const data = await api("/api/home", { ui_lang: "es-MX" });
+  const data = await api("/api/home", { ui_lang: "es-MX" }, 9000);
   const rows = [];
   const hero = data.hero || [];
   if (hero.length) {
@@ -590,7 +590,7 @@ export async function browse(ref, cursor) {
   try {
     data = await api("/api/browse", {
       media: media, category: category, batch: 1, cursor: cursor
-    });
+    }, 9000);
   } catch (e) {
     note("browse api error " + (e && e.message ? e.message : ""));
   }
@@ -1880,10 +1880,10 @@ const LT = (function () {
   }
   let _browserDead = false;
   function hasBrowser() { return typeof kino.browser === "object" && kino.browser && typeof kino.browser.capture === "function"; }
-  async function viaBrowser(url, referer, label) {
+  async function viaBrowser(url, referer, label, timeoutMs) {
     if (_browserDead || !hasBrowser()) return null;
     try {
-      const page = await kino.browser.capture(url, { timeoutMs: 18000, headers: { Referer: referer, "User-Agent": UA }, match: "\\.m3u8|\\.mp4" });
+      const page = await kino.browser.capture(url, { timeoutMs: Math.max(3000, Math.min(18000, Number(timeoutMs) || 18000)), headers: { Referer: referer, "User-Agent": UA }, match: "\\.m3u8|\\.mp4" });
       const best = (page && page.media || []).find((m) => /m3u8/i.test(m.url)) || (page && page.media && page.media[0]);
       if (best) { log("browser OK", best.url.slice(0, 55)); const s = { url: best.url, mime: best.mime || HLS_MIME, headers: best.headers || { Referer: referer, "User-Agent": UA }, label: (label + " · navegador").slice(0, 48) }; s._height = 0; s._muxed = true; return s; }
     } catch (e) {
@@ -2074,6 +2074,7 @@ const LT = (function () {
 
   async function resolveTitle(o, budgetMs) {
     await null;
+    const startedAt = Date.now();
     o = o || {};
     if (!o.t) throw kino.error("not_found", "ref sin título");
     const isSeries = o.k === "series" || o.k === "tv";
@@ -2126,7 +2127,10 @@ const LT = (function () {
       log("alternative sin stream; reintento con todos los servidores");
       stream = await pickStreamFrom(all.slice(0, FIRST_WAVE), resolverOk);
     }
-    if (!stream) stream = await viaBrowser(PEDIA + path, PEDIA + "/", "PelisPedia · " + langLabel);
+    if (!stream) {
+      const restMs = activeDeadline - (Date.now() - startedAt);
+      if (restMs >= 3000) stream = await viaBrowser(PEDIA + path, PEDIA + "/", "PelisPedia · " + langLabel, restMs);
+    }
 
     if (stream) {
       const srvName = stream._server || o.p || null;
@@ -2409,7 +2413,7 @@ async function catalogRows() {
   }
   try {
     const r = await kino.fetch(worker + "/catalog?t=" + encodeURIComponent(token), {
-      timeoutMs: 6000, maxBytes: 400000
+      timeoutMs: 8000, maxBytes: 400000
     });
     if (!r.ok) {
       note("catalog http " + r.status);
@@ -2724,7 +2728,7 @@ async function resolveStream(ref, options) {
   // Respaldo: si JuanResolve no da copia, se prueba la cadena alternativa.
   if (!plain) {
     try {
-      const leftMs = Math.max(4000, Math.min(18000, 19000 - (Date.now() - started)));
+      const leftMs = Math.max(4000, Math.min(16000, 16000 - (Date.now() - started)));
       let fbLang = forcedLang;
       if (!fbLang) {
         try { fbLang = String((typeof kino.config.get === "function" && kino.config.get("audioLang")) || "es-MX"); } catch (e) { fbLang = "es-MX"; }
@@ -3777,7 +3781,10 @@ export async function screenEvent(ev) {
     // El manifiesto se pide como mucho cada 12 h: abrir el plugin es instantáneo.
     // Un plugin nuevo comprueba el manifiesto una vez: así un catálogo
     // republicado se descarga sin esperar 12 horas.
-    const staleManifest = !metaNow || !metaNow.version || metaNow.checkedBy !== VERSION || Date.now() - checkedAt > 12 * 60 * 60 * 1000;
+    const manifestStale = !metaNow || !metaNow.version || Date.now() - checkedAt > 12 * 60 * 60 * 1000;
+    // Con el catálogo ya listo no se cambia de versión del plugin para pedir el
+    // manifiesto: así abrir la pantalla no suma llamadas al worker al cambiar de versión.
+    const staleManifest = manifestStale || (!jrReady() && metaNow.checkedBy !== VERSION);
     if (staleManifest && jrToken() && !s.jrPhase) {
       started.jrChecked = true;
       try {
@@ -3791,6 +3798,7 @@ export async function screenEvent(ev) {
         // Sin red: el home sigue; la próxima entrada lo reintenta.
       }
     }
+    const serverTask = activeServer();
     let loaded;
     try {
       loaded = await loadTab(tab);
@@ -3801,7 +3809,7 @@ export async function screenEvent(ev) {
       view: "home", tab: tab, rows: compactRows(loaded.rows || []),
       hero: loaded.hero ? compact(loaded.hero) : s.hero || null,
       heroLangs: loaded.hero ? await heroLangs(loaded.hero) : (s.heroLangs || []),
-      server: (await activeServer()) || s.server || "",
+      server: (await serverTask) || s.server || "",
       loading: false, loaded: true
     };
     for (const k in started) openState[k] = started[k];

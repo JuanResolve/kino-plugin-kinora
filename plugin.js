@@ -7,7 +7,7 @@ const BASE = "https://kinora.com.co";
 const DEFAULT_PROXY = "https://juan-kinora.juandiscordrpc.workers.dev";
 const HLS = "application/vnd.apple.mpegurl";
 const MP4 = "video/mp4";
-const VERSION = "4.9.2";
+const VERSION = "4.9.3";
 // Status page: aquí se reporta el resultado de cada resolve.
 const STATUS_URL = "https://status.juandrexter.workers.dev";
 const STATUS_TOKEN = "status.token";
@@ -50,9 +50,17 @@ const RANK_ART = [
 ];
 const LOGO_DATA = "https://cdn.jsdelivr.net/gh/JuanResolve/kino-plugin-kinora@main/img/logo.png";
 
+// Línea para el reporte de estado: sin tokens ni parámetros de URL firmados.
+function tracePush(message) {
+  if (!trace || trace.length >= 100) return;
+  let line = String(message).replace(/(jr_|st_)[0-9a-f]{16,}/gi, "$1***");
+  line = line.replace(/(https?:\/\/[^\s?#|]+)\?[^\s|]*/gi, "$1?***");
+  trace.push(line.slice(0, 300));
+}
+
 // Logs sin valores secretos (nunca la cookie ni el token del HLS).
 function note(message) {
-  if (trace && trace.length < 100) trace.push(String(message).slice(0, 300));
+  tracePush(message);
   try { kino.log("[kinora] " + message); } catch (e) { /* sin registro */ }
 }
 
@@ -1488,7 +1496,10 @@ const LT = (function () {
   const VIDHIDE_MIRRORS = ["morencius.com", "smoothpre.com", "callistanise.com"];
   const WISH_MIRRORS = ["vibuxer.com", "iplayerhls.com", "playerwish.com", "embedwish.com"];
 
-  function log() { try { kino.log.apply(kino, arguments); } catch (e) {} }
+  function log() {
+    try { tracePush(Array.prototype.slice.call(arguments).join(" ")); } catch (e2) { /* sin traza */ }
+    try { kino.log.apply(kino, arguments); } catch (e) {}
+  }
   function pack(o) { return JSON.stringify(o); }
   function unpack(ref) {
     if (ref && typeof ref === "object") return ref;
@@ -2652,20 +2663,21 @@ async function pickStream(streams, cookie, budgetMs) {
 function statusReason(lines, error) {
   const has = function (text) { return lines.some(function (l) { return l.indexOf(text) >= 0; }); };
   if (has("provider_missing") || has("jrStream no plugins object")) return "no_resolver";
-  if (has("jrStream not ready")) return "not_ready";
+  if (has("jrStream not ready") || has("catalog not ready")) return "not_ready";
   if (has("resolve skip jr")) return "unsupported";
   if (has("jrStream id not in index") || has("jrStream empty list") || has("jrStream no picks")) return "no_title";
   if (has("jrStream budget low")) return "timeout";
-  if (has("jrStream exhausted picks")) return "no_sources";
+  if (has("jrStream exhausted picks") || has("resolve respaldo error") || has("resolver empty") ||
+      has("resolver call err") || has("resolver sin candidatos") || has("browser err") ||
+      has("sin stream") || has("pedia sin")) return "no_sources";
   return error && error.code === "timeout" ? "timeout" : "error";
 }
 
-// Nunca rompe la reproducción: si algo falla aquí, se ignora.
-async function statusReport(ref, options, started, out, error) {
-  await null;
+// Se espera el envío antes de terminar `resolve`: si no, el motor lo corta.
+// Nunca rompe ni cambia la reproducción: si algo falla aquí, se ignora.
+async function statusReport(ref, options, started, out, error, lines) {
   try {
-    const lines = trace || [];
-    trace = null;
+    lines = Array.isArray(lines) ? lines : [];
     const token = kino.storage.get(STATUS_TOKEN);
     if (!token) return;
     // Si el servidor falló hace poco, no se vuelve a probar: no suma demoras.
@@ -2673,10 +2685,8 @@ async function statusReport(ref, options, started, out, error) {
     // Una respuesta guardada en caché no prueba nada del servicio.
     if (out && lines.some(function (l) { return l.indexOf("stream cache hit") === 0; })) return;
     const ms = Date.now() - started;
-    const left = 19000 - ms; // resolve tiene 20 s en total
-    if (left < 1000) return;
-    // El cuerpo tiene un límite: solo las últimas trazas, cortas.
-    const slim = lines.slice(-30).map(function (l) { return String(l).slice(0, 160); });
+    const left = 19500 - ms; // resolve tiene 20 s en total
+    if (left < 400) return;
     const quality = lines.map(function (l) { return /jrStream probe ok=true quality=(\d+p)/.exec(l); })
       .filter(Boolean).map(function (m) { return m[1]; })[0] || "";
     const retry = options && options.retry ? options.retry : null;
@@ -2696,9 +2706,9 @@ async function statusReport(ref, options, started, out, error) {
         version: VERSION,
         app: String(kino.appVersion || ""),
         device: String(kino.device || ""),
-        logs: slim
+        logs: lines.slice(0, 100).map(function (l) { return String(l).slice(0, 300); })
       } },
-      timeoutMs: Math.min(1500, left)
+      timeoutMs: Math.max(400, Math.min(2500, left))
     });
     // Token cambiado en el panel: se olvida y se vuelve a leer de la bóveda.
     if (r.status === 401) {
@@ -2712,26 +2722,21 @@ async function statusReport(ref, options, started, out, error) {
   }
 }
 
-// Best-effort: el reporte nunca espera ni rompe la reproducción.
-function statusSend(ref, options, started, out, error) {
-  try {
-    const p = statusReport(ref, options, started, out, error);
-    if (p && typeof p.catch === "function") p.catch(function () { /* se ignora */ });
-  } catch (e) { /* se ignora */ }
-}
-
 export async function resolve(ref, options) {
   const started = Date.now();
   trace = [];
-  let out;
+  let out = null;
+  let error = null;
   try {
     out = await resolveStream(ref, options);
   } catch (e) {
-    statusSend(ref, options, started, null, e);
-    throw e;
+    error = e;
   }
-  statusSend(ref, options, started, out, null);
-  return out;
+  const lines = trace || [];
+  trace = null;
+  await statusReport(ref, options, started, out, error, lines);
+  if (error) throw error; // el error original se relanza idéntico
+  return out; // el resultado original se devuelve sin cambios
 }
 
 async function resolveStream(ref, options) {
@@ -2743,7 +2748,7 @@ async function resolveStream(ref, options) {
   const legacy = legacyRef(raw);
   if (legacy) {
     note("resolve modo alternativo");
-    return await LT.resolveTitle(legacy, 18000);
+    return await LT.resolveTitle(legacy, 17000);
   }
   const bar = raw.indexOf("|");
   const base = bar < 0 ? raw : raw.slice(0, bar);
@@ -2833,7 +2838,8 @@ async function resolveStream(ref, options) {
   // Se le deja casi todo el tiempo de `resolve` (20 s), con margen de respuesta.
   if (!plain) {
     try {
-      const leftMs = Math.max(3500, Math.min(18000, 18500 - (Date.now() - started)));
+      // Se reservan ~2 s para enviar el reporte de estado antes de los 20 s.
+      const leftMs = Math.max(3000, Math.min(17000, 17500 - (Date.now() - started)));
       let fbLang = forcedLang;
       if (!fbLang) {
         try { fbLang = String((typeof kino.config.get === "function" && kino.config.get("audioLang")) || "es-MX"); } catch (e) { fbLang = "es-MX"; }

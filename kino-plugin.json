@@ -1,7 +1,7 @@
 {
   "id": "kinora",
   "name": "Kinora",
-  "version": "4.9.2",
+  "version": "4.9.3",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -164,7 +164,7 @@
   "discoverable": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "b6798ab098d91e559033580f5de1f5f4750e277d73b7ebf6947650d58290f16240669dddf4da0bac39001158eab09a67d45fb763db53618356c7e8ed29b2b500"
+    "value": "6fa135fbe60154220a14ec38807f910f016c4b98e5d1efeb6bde31c758df734856afb66c2774c1f022a929274a65c00b0246619b98db8dfdd8781d1ad97e2a06"
   },
   "fetchHosts": "any",
   "browser": true,
